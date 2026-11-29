@@ -44,7 +44,7 @@ func checkPreconditions(w http.ResponseWriter, r *http.Request, modtime time.Tim
 			return true
 		}
 	case condNone:
-		if checkIfModifiedSince(r, w, modtime) == condFalse {
+		if checkIfModifiedSince(r, modtime) == condFalse {
 			writeNotModified(w)
 			return true
 		}
@@ -52,14 +52,14 @@ func checkPreconditions(w http.ResponseWriter, r *http.Request, modtime time.Tim
 	return false
 }
 
-func checkIfModifiedSince(r *http.Request, w http.ResponseWriter, modtime time.Time) condResult {
+func checkIfModifiedSince(r *http.Request, modtime time.Time) condResult {
 	ims := r.Header.Get("If-Modified-Since")
 	if ims == "" || isZeroTime(modtime) {
 		return condTrue
 	}
 	t, err := parseTime(ims)
 	if err != nil {
-		httpError(w, err)
+		// RFC 9110 section 13.1.3: an invalid HTTP-date must be ignored.
 		return condNone
 	}
 	// The Last-Modified header truncates sub-second precision so

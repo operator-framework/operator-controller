@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/graphql-go/graphql"
 	"go.uber.org/mock/gomock"
@@ -261,5 +265,80 @@ func TestAllowedMethodsHandler_POSTOnlyForGraphQL(t *testing.T) {
 	// (handler itself returns 405 for GET, but router allows POST through)
 	if w.Code == http.StatusMethodNotAllowed && strings.Contains(w.Body.String(), "Method Not Allowed") {
 		t.Error("POST should be allowed for GraphQL endpoint at router level")
+	}
+}
+
+func TestHandleV1Metas_IfModifiedSince(t *testing.T) {
+	const catalogContent = `{"schema":"olm.package","name":"foo"}` + "\n"
+	modTime := time.Date(2025, time.January, 2, 3, 4, 5, 0, time.UTC)
+
+	for _, tc := range []struct {
+		name            string
+		ifModifiedSince string
+		expectedCode    int
+		expectedBody    string
+	}{
+		{
+			name:            "not modified since the given time",
+			ifModifiedSince: modTime.Format(http.TimeFormat),
+			expectedCode:    http.StatusNotModified,
+			expectedBody:    "",
+		},
+		{
+			name:            "modified since the given time",
+			ifModifiedSince: modTime.Add(-time.Hour).Format(http.TimeFormat),
+			expectedCode:    http.StatusOK,
+			expectedBody:    catalogContent,
+		},
+		{
+			// RFC 9110 section 13.1.3: a recipient MUST ignore the
+			// If-Modified-Since header field if the field value is not a
+			// valid HTTP-date.
+			name:            "invalid date is ignored",
+			ifModifiedSince: "not-a-date",
+			expectedCode:    http.StatusOK,
+			expectedBody:    catalogContent,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			catalogFile, err := os.Create(filepath.Join(t.TempDir(), "catalog.jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := catalogFile.WriteString(catalogContent); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := catalogFile.Seek(0, io.SeekStart); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(catalogFile.Name(), modTime, modTime); err != nil {
+				t.Fatal(err)
+			}
+			catalogStat, err := os.Stat(catalogFile.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			ctrl := gomock.NewController(t)
+			rootURL, _ := url.Parse("http://localhost/")
+			store := mockcatalogdserver.NewMockCatalogStore(ctrl)
+			store.EXPECT().GetCatalogData("test-catalog").Return(catalogFile, catalogStat, nil)
+
+			handlers := server.NewCatalogHandlers(store, nil, rootURL, server.MetasHandlerEnabled, server.GraphQLQueriesDisabled)
+			handler := handlers.Handler()
+
+			req := httptest.NewRequest(http.MethodGet, "/test-catalog/api/v1/metas", nil)
+			req.Header.Set("If-Modified-Since", tc.ifModifiedSince)
+			w := httptest.NewRecorder()
+
+			handler.ServeHTTP(w, req)
+
+			if w.Code != tc.expectedCode {
+				t.Errorf("Expected status %d, got %d", tc.expectedCode, w.Code)
+			}
+			if w.Body.String() != tc.expectedBody {
+				t.Errorf("Expected body %q, got %q", tc.expectedBody, w.Body.String())
+			}
+		})
 	}
 }
