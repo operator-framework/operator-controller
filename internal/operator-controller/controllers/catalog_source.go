@@ -91,7 +91,7 @@ func (s *CatalogSource) RecoverFromResolutionError(ctx context.Context, ext *ocv
 		msg := fmt.Sprintf("failed to resolve bundle: %v", resolveErr)
 		setStatusProgressing(ext, resolveErr)
 		setInstalledStatusFromRevisionStates(ext, revisions)
-		ensureFailureConditionsWithReason(ext, ocv1.ReasonRetrying, msg)
+		ensureFailureConditionsWithReason(ext, ocv1.ClusterExtensionReasonRetrying, msg)
 		return nil, resolveErr
 	}
 
@@ -110,7 +110,7 @@ func (s *CatalogSource) RecoverFromResolutionError(ctx context.Context, ext *ocv
 			"installedVersion", installedVersion)
 		setStatusProgressing(ext, resolveErr)
 		setInstalledStatusFromRevisionStates(ext, revisions)
-		ensureFailureConditionsWithReason(ext, ocv1.ReasonRetrying, msg)
+		ensureFailureConditionsWithReason(ext, ocv1.ClusterExtensionReasonRetrying, msg)
 		return nil, resolveErr
 	}
 
@@ -129,7 +129,7 @@ func (s *CatalogSource) RecoverFromResolutionError(ctx context.Context, ext *ocv
 			"catalogName", catalogName)
 		setStatusProgressing(ext, resolveErr)
 		setInstalledStatusFromRevisionStates(ext, revisions)
-		ensureFailureConditionsWithReason(ext, ocv1.ReasonRetrying, msg)
+		ensureFailureConditionsWithReason(ext, ocv1.ClusterExtensionReasonRetrying, msg)
 		return nil, resolveErr
 	}
 
@@ -146,7 +146,7 @@ func (s *CatalogSource) RecoverFromResolutionError(ctx context.Context, ext *ocv
 			"catalogName", catalogName)
 		setStatusProgressing(ext, resolveErr)
 		setInstalledStatusFromRevisionStates(ext, revisions)
-		ensureFailureConditionsWithReason(ext, ocv1.ReasonRetrying, msg)
+		ensureFailureConditionsWithReason(ext, ocv1.ClusterExtensionReasonRetrying, msg)
 		return nil, resolveErr
 	}
 

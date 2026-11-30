@@ -291,17 +291,19 @@ func TestHelmMigrationRollsOutPendingUpgradeAfterRestart(t *testing.T) {
 		RevisionGenerator: &applier.SimpleRevisionGenerator{Scheme: scheme, SystemNamespace: e.resource.Namespace, ManifestProvider: provider}}
 	var resolutions []resolution
 	cleanupObserved := false
-	resolver := resolve.Func(func(_ context.Context, ext *ocv1.ClusterExtension, installed *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
+	resolver := resolve.Func(func(_ context.Context, ext *ocv1.ClusterExtension, installed *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, error) {
 		resolutions = append(resolutions, resolution{
 			afterCleanup:     cleanupObserved,
 			requestedVersion: ext.Spec.Source.Catalog.Version,
 			installed:        installed.DeepCopy(),
 		})
-		return target, version, nil, nil
+		return target, version, nil
 	})
 	ordinarySteps := controllers.ReconcileSteps{
 		controllers.RetrieveRevisionStates(&controllers.BoxcutterRevisionStatesGetter{Reader: e.cached}),
-		controllers.ResolveBundle(resolver, e.cached),
+		controllers.ResolveBundle(controllers.Resolvers{
+			ocv1.SourceTypeCatalog: &controllers.CatalogSource{Resolver: resolver, Client: e.cached},
+		}),
 		controllers.UnpackBundle(&imageutil.FakePuller{ImageFS: bundle}, nil),
 		controllers.ApplyBundleWithBoxcutter(appl.Apply),
 	}

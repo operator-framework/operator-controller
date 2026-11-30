@@ -124,11 +124,11 @@ func TestSourceWithoutDeprecationDataManifestsAsNotDeprecated(t *testing.T) {
 			ext := sourceExtension("TestSource")
 			_, err := ResolveBundle(Resolvers{"TestSource": source})(t.Context(), state, ext)
 			require.ErrorIs(t, err, tc.err)
-			for _, condType := range []string{ocv1.TypeDeprecated, ocv1.TypePackageDeprecated, ocv1.TypeChannelDeprecated, ocv1.TypeBundleDeprecated} {
+			for _, condType := range []string{ocv1.ClusterExtensionTypeDeprecated, ocv1.ClusterExtensionTypePackageDeprecated, ocv1.ClusterExtensionTypeChannelDeprecated, ocv1.ClusterExtensionTypeBundleDeprecated} {
 				condition := apimeta.FindStatusCondition(ext.Status.Conditions, condType)
 				require.NotNil(t, condition)
 				require.Equal(t, metav1.ConditionFalse, condition.Status)
-				require.Equal(t, ocv1.ReasonNotDeprecated, condition.Reason)
+				require.Equal(t, ocv1.ClusterExtensionReasonNotDeprecated, condition.Reason)
 			}
 		})
 	}
@@ -234,7 +234,7 @@ func TestDeprecationEvidenceCollectedDuringRollout(t *testing.T) {
 	_, err := ResolveBundle(Resolvers{ocv1.SourceTypeCatalog: &CatalogSource{Resolver: r, Client: &forbiddenCatalogClient{}}})(t.Context(), state, ext)
 	require.NoError(t, err)
 	require.Same(t, rolling, state.resolvedRevisionMetadata)
-	condition := apimeta.FindStatusCondition(ext.Status.Conditions, ocv1.TypePackageDeprecated)
+	condition := apimeta.FindStatusCondition(ext.Status.Conditions, ocv1.ClusterExtensionTypePackageDeprecated)
 	require.Equal(t, metav1.ConditionTrue, condition.Status)
 	require.Equal(t, "deprecated package", condition.Message)
 }
@@ -293,7 +293,7 @@ func TestCatalogSourceDeprecationEvidence(t *testing.T) {
 			}
 			_, err := ResolveBundle(Resolvers{ocv1.SourceTypeCatalog: &CatalogSource{Resolver: r, Client: &forbiddenCatalogClient{}}})(t.Context(), state, ext)
 			require.ErrorIs(t, err, tc.err)
-			require.Equal(t, tc.status, apimeta.FindStatusCondition(ext.Status.Conditions, ocv1.TypePackageDeprecated).Status)
+			require.Equal(t, tc.status, apimeta.FindStatusCondition(ext.Status.Conditions, ocv1.ClusterExtensionTypePackageDeprecated).Status)
 		})
 	}
 }

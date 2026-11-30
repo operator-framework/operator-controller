@@ -135,7 +135,7 @@ func ResolveBundle(sources Resolvers) ReconcileStepFunc {
 		if err != nil {
 			setStatusProgressing(ext, err)
 			setInstalledStatusFromRevisionStates(ext, state.revisionStates)
-			ensureFailureConditionsWithReason(ext, ocv1.ReasonRetrying, fmt.Sprintf("failed to resolve bundle: %v", err))
+			ensureFailureConditionsWithReason(ext, ocv1.ClusterCatalogReasonRetrying, fmt.Sprintf("failed to resolve bundle: %v", err))
 			return nil, err
 		}
 		state.bundleSource = source
@@ -169,7 +169,7 @@ func ResolveBundle(sources Resolvers) ReconcileStepFunc {
 		if resolveErr != nil {
 			setStatusProgressing(ext, resolveErr)
 			setInstalledStatusFromRevisionStates(ext, state.revisionStates)
-			ensureFailureConditionsWithReason(ext, ocv1.ReasonRetrying, fmt.Sprintf("failed to resolve bundle: %v", resolveErr))
+			ensureFailureConditionsWithReason(ext, ocv1.ClusterCatalogReasonRetrying, fmt.Sprintf("failed to resolve bundle: %v", resolveErr))
 			return nil, resolveErr
 		}
 		return nil, nil
