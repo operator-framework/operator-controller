@@ -142,6 +142,12 @@ func logPem(data []byte, filename, path, action string, log logr.Logger) {
 			log.Info("error: no block returned from pem.Decode()", "file", filename)
 			return
 		}
+		// Skip private keys and other non-certificate blocks, as
+		// x509.CertPool.AppendCertsFromPEM does.
+		if block.Type != "CERTIFICATE" {
+			log.V(defaultLogLevel).Info("skipping non-certificate PEM block", "file", filename, "type", block.Type)
+			continue
+		}
 		crt, err := x509.ParseCertificate(block.Bytes)
 		if err != nil {
 			log.Error(err, "error in x509.ParseCertificate()", "file", filename)
