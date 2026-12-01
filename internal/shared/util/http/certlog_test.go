@@ -70,6 +70,8 @@ func TestNewCertPoolLogsCertificatesAfterNonCertificateBlocks(t *testing.T) {
 		require.Len(t, linesContaining(*lines, `"msg"="loading certificate"`, fmt.Sprintf(`"file"=%q`, file), `"subject"=`), 1,
 			"expected one certificate logged for %s, got log lines:\n%s", file, strings.Join(*lines, "\n"))
 	}
+	require.Len(t, linesContaining(*lines, `"msg"="skipping non-certificate PEM block"`), 1)
+	require.Len(t, linesContaining(*lines, `"msg"="skipping non-certificate PEM block"`, `"file"="Amazon_Root_CA_3.pem"`, `"type"="PRIVATE KEY"`), 1)
 	require.Empty(t, linesContaining(*lines, `"error"=`), "unexpected error log lines")
 }
 
@@ -99,6 +101,8 @@ func TestLogDockerCertificates(t *testing.T) {
 	require.Len(t, linesContaining(*lines, `"file"="empty.crt"`, `"empty"="true"`), 1)
 	require.Len(t, linesContaining(*lines, `"msg"="ignoring subdirectory"`), 1)
 	require.Len(t, linesContaining(*lines, `"msg"="ignoring non-directory"`), 1)
+	require.Len(t, linesContaining(*lines, `"msg"="skipping non-certificate PEM block"`), 1)
+	require.Len(t, linesContaining(*lines, `"msg"="skipping non-certificate PEM block"`, `"file"="client.cert"`, `"type"="PRIVATE KEY"`), 1)
 	require.Empty(t, linesContaining(*lines, `"error"=`), "unexpected error log lines")
 }
 
