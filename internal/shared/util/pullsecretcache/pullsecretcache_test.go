@@ -64,10 +64,10 @@ func TestSetupPullSecretCache(t *testing.T) {
 		},
 		{
 			name:             "global pull secret in another namespace",
-			globalPullSecret: &types.NamespacedName{Namespace: "openshift-config", Name: "pull-secret"},
+			globalPullSecret: &types.NamespacedName{Namespace: "pull-secrets", Name: "pull-secret"},
 			wantSecretNS: map[string]fields.Selector{
-				saKey.Namespace:    fields.Everything(),
-				"openshift-config": nameSelector("pull-secret"),
+				saKey.Namespace: fields.Everything(),
+				"pull-secrets":  nameSelector("pull-secret"),
 			},
 		},
 	} {
