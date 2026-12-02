@@ -218,6 +218,9 @@ Feature: Install ClusterObjectSet
     """
       1 object(s) are not yet ready.
     """
+    And ClusterObjectSet "${COS_NAME}" reports phase "cm-1" with status Stabilizing
+    And ClusterObjectSet "${COS_NAME}" reports phase "cm-1" object ConfigMap/test-configmap-1 with diagnostic ProgressionProbeFailed
+    And ClusterObjectSet "${COS_NAME}" reports phase "cm-2" with status Pending
     And resource "configmap/test-configmap-2" is not installed
 
   Scenario: Phases progresses when user-provided progressionProbes pass

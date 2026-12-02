@@ -91,6 +91,32 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 		assert.Equal(t, ocv1.PhaseStatusPreconditionsNotMet, cos.Status.ObservedPhases[0].Status)
 	})
 
+	t.Run("not found dry-run response (missing namespace) reports PreconditionsNotMet not InvalidSpecification", func(t *testing.T) {
+		// A NotFound response means a dependency such as the target namespace does not
+		// exist yet; it can appear without a spec change, so the phase keeps retrying.
+		cos := cosWithPhaseObjects(struct {
+			name    string
+			objects int
+		}{"p1", 1})
+		notFoundErr := apierrors.NewNotFound(schema.GroupResource{Resource: "namespaces"}, "missing")
+		ve := &validation.PhaseValidationError{
+			PhaseName: "p1",
+			Objects: []validation.ObjectValidationError{
+				{
+					ObjectRef: boxcuttertypes.ToObjectRef(obj),
+					Errors:    []error{notFoundErr},
+				},
+			},
+		}
+		result := &fakeRevisionResult{
+			phases: []machinery.PhaseResult{
+				&fakePhaseResult{name: "p1", complete: false, validationError: ve},
+			},
+		}
+		UpdateObservedPhasesForReconcile(&cos, result, now)
+		assert.Equal(t, ocv1.PhaseStatusPreconditionsNotMet, cos.Status.ObservedPhases[0].Status)
+	})
+
 	t.Run("permanent dry-run response (Invalid) reports InvalidSpecification not PreconditionsNotMet", func(t *testing.T) {
 		cos := cosWithPhaseObjects(struct {
 			name    string

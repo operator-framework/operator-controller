@@ -342,8 +342,9 @@ func newDiagnostic(reason string, messages []string) ocv1.ObjectDiagnostic {
 
 // isRecoverablePhaseValidation reports whether a PhaseValidationError represents a
 // recoverable precondition failure — specifically, a dry-run rejection caused by RBAC
-// not yet propagated (Forbidden/Unauthorized) or a dependency CRD not yet registered
-// (NoMatch). The controller retries automatically; no spec change is required.
+// not yet propagated (Forbidden/Unauthorized), a dependency CRD not yet registered
+// (NoMatch), or a dependency such as the target namespace not existing yet (NotFound).
+// The controller retries automatically; no spec change is required.
 // Returns false for permanent failures (invalid phase name, schema violations,
 // duplicate objects) or any mixture of recoverable and permanent errors.
 func isRecoverablePhaseValidation(verr *validation.PhaseValidationError) bool {
@@ -361,13 +362,15 @@ func isRecoverablePhaseValidation(verr *validation.PhaseValidationError) bool {
 }
 
 // isRecoverableObjectError reports whether an object-level error is a recoverable
-// dry-run rejection: Forbidden or Unauthorized (RBAC not yet propagated) or a
-// NoMatch error (dependency CRD not yet registered). errors.As traverses the unwrap
+// dry-run rejection: Forbidden or Unauthorized (RBAC not yet propagated), a NoMatch
+// error (dependency CRD not yet registered), or NotFound (a dependency such as the
+// target namespace does not exist yet). errors.As traverses the unwrap
 // chain, so this works whether or not the error is further wrapped in a
 // validation.DryRunValidationError.
 func isRecoverableObjectError(err error) bool {
 	return apierrors.IsForbidden(err) ||
 		apierrors.IsUnauthorized(err) ||
+		apierrors.IsNotFound(err) ||
 		apimeta.IsNoMatchError(err)
 }
 
