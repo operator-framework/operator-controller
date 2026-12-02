@@ -150,8 +150,7 @@ func (c *ClusterObjectSetReconciler) reconcile(ctx context.Context, cos *ocv1.Cl
 	}
 
 	if err := c.verifyReferencedSecretsImmutable(ctx, cos); err != nil {
-		var mutErr *mutableSecretError
-		if errors.As(err, &mutErr) {
+		if _, ok := errors.AsType[*mutableSecretError](err); ok {
 			// A confirmed mutable Secret requires user action (replacing the immutable Secret),
 			// which is not watched, so keep retrying so the revision can recover.
 			l.Error(err, "referenced Secret is mutable, marking revision not ready")
@@ -165,8 +164,7 @@ func (c *ClusterObjectSetReconciler) reconcile(ctx context.Context, cos *ocv1.Cl
 
 	phases, currentPhases, opts, err := c.buildBoxcutterPhases(ctx, cos)
 	if err != nil {
-		var contentErr *referencedContentError
-		if errors.As(err, &contentErr) {
+		if _, ok := errors.AsType[*referencedContentError](err); ok {
 			// Invalid referenced Secret content (missing key or malformed manifest). The Secret
 			// is not watched and the ref is immutable, so keep retrying so the revision can
 			// recover once the Secret is replaced with valid content.
@@ -174,8 +172,7 @@ func (c *ClusterObjectSetReconciler) reconcile(ctx context.Context, cos *ocv1.Cl
 			markAsNotReady(cos, ocv1.ClusterObjectSetReasonPreconditionsNotMet, fmt.Sprintf("Referenced content is invalid: %v. Fix the Secret content.", err))
 			return ctrl.Result{RequeueAfter: validationRetryInterval}, nil
 		}
-		var cfgErr *configValidationError
-		if errors.As(err, &cfgErr) {
+		if _, ok := errors.AsType[*configValidationError](err); ok {
 			// Invalid revision spec; a spec edit (or a new revision) re-triggers reconciliation,
 			// so no periodic retry is needed.
 			l.Error(err, "invalid configuration, marking revision not ready")
