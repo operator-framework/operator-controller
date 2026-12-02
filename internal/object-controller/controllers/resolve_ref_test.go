@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -176,11 +177,21 @@ func TestResolveSecretRef_SecretNotFound(t *testing.T) {
 		Clock:                 clocktesting.NewFakeClock(metav1.Now().Time),
 	}
 
-	_, err := reconciler.Reconcile(context.Background(), ctrl.Request{
+	// A missing referenced Secret is an unmet precondition: no error is returned, and Ready
+	// reports PreconditionsNotMet (retried until the Secret is created).
+	result, err := reconciler.Reconcile(context.Background(), ctrl.Request{
 		NamespacedName: types.NamespacedName{Name: cos.Name},
 	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "resolving ref")
+	require.NoError(t, err)
+	assert.Equal(t, ctrl.Result{RequeueAfter: 10 * time.Second}, result)
+
+	updated := &ocv1.ClusterObjectSet{}
+	require.NoError(t, fakeClient.Get(context.Background(), client.ObjectKey{Name: cos.Name}, updated))
+	cond := meta.FindStatusCondition(updated.Status.Conditions, ocv1.ClusterObjectSetTypeReady)
+	require.NotNil(t, cond)
+	assert.Equal(t, metav1.ConditionFalse, cond.Status)
+	assert.Equal(t, ocv1.ClusterObjectSetReasonPreconditionsNotMet, cond.Reason)
+	assert.Contains(t, cond.Message, "olmv1-system/nonexistent-secret")
 }
 
 func TestResolveSecretRef_KeyNotFound(t *testing.T) {

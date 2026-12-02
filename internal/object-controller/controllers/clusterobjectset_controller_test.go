@@ -1069,6 +1069,72 @@ func Test_ClusterObjectSetReconciler_Reconcile_ReferencedContentValidationRecove
 	require.Equal(t, ocv1.ClusterObjectSetReasonAllObjectsReady, cond.Reason)
 }
 
+func Test_ClusterObjectSetReconciler_Reconcile_MissingReferencedSecretRecovers(t *testing.T) {
+	const clusterObjectSetName = "test-ext-1"
+
+	testScheme := newScheme(t)
+	require.NoError(t, corev1.AddToScheme(testScheme))
+	mockCtrl := gomock.NewController(t)
+
+	ext := newTestClusterExtension()
+	rev1 := newTestClusterObjectSet(t, clusterObjectSetName, ext, testScheme)
+	rev1.Spec.Phases = []ocv1.ClusterObjectSetPhase{{
+		Name: "everything",
+		Objects: []ocv1.ClusterObjectSetObject{
+			{Type: ocv1.ObjectTypeSecretReference, SecretRef: ocv1.SecretSourceRef{Name: "manifest", Namespace: "ns", Key: "configmap"}},
+		},
+	}}
+
+	// The referenced Secret does not exist yet.
+	testClient := testutil.WithIndexes(t, fake.NewClientBuilder().WithScheme(testScheme), controllers.SetupIndexes).
+		WithStatusSubresource(&ocv1.ClusterObjectSet{}).
+		WithObjects(ext, rev1).
+		Build()
+
+	engine := newMockRevisionEngineWithReconcile(mockCtrl,
+		func(context.Context, machinerytypes.Revision, ...machinerytypes.RevisionReconcileOption) (machinery.RevisionResult, error) {
+			return newMockRevisionResult(mockCtrl, revisionResultConfig{isComplete: true}), nil
+		}, nil)
+	r := &controllers.ClusterObjectSetReconciler{
+		Client:                testClient,
+		RevisionEngineFactory: newMockRevisionEngineFactoryWithEngine(mockCtrl, engine, nil),
+		TrackingCache:         newMockTrackingCache(mockCtrl, testClient, nil),
+	}
+	req := ctrl.Request{NamespacedName: types.NamespacedName{Name: clusterObjectSetName}}
+
+	// A missing referenced Secret is an unmet precondition that is reported in status and
+	// keeps retrying (Secrets are not watched) so the revision can recover once it is created.
+	result, err := r.Reconcile(t.Context(), req)
+	require.NoError(t, err)
+	require.Equal(t, ctrl.Result{RequeueAfter: 10 * time.Second}, result)
+
+	rev := &ocv1.ClusterObjectSet{}
+	require.NoError(t, testClient.Get(t.Context(), req.NamespacedName, rev))
+	cond := meta.FindStatusCondition(rev.Status.Conditions, ocv1.ClusterObjectSetTypeReady)
+	require.NotNil(t, cond)
+	require.Equal(t, metav1.ConditionFalse, cond.Status)
+	require.Equal(t, ocv1.ClusterObjectSetReasonPreconditionsNotMet, cond.Reason)
+	require.Contains(t, cond.Message, "ns/manifest")
+	require.Contains(t, cond.Message, "Create the Secret")
+	require.Empty(t, rev.Status.ObservedPhases)
+
+	immutable := true
+	require.NoError(t, testClient.Create(t.Context(), &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "manifest", Namespace: "ns"},
+		Immutable:  &immutable,
+		Data:       map[string][]byte{"configmap": []byte(`{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"cm","namespace":"ns"}}`)},
+	}))
+
+	// The revision recovers on the next reconcile, without any change to the ClusterObjectSet itself.
+	_, err = r.Reconcile(t.Context(), req)
+	require.NoError(t, err)
+	require.NoError(t, testClient.Get(t.Context(), req.NamespacedName, rev))
+	cond = meta.FindStatusCondition(rev.Status.Conditions, ocv1.ClusterObjectSetTypeReady)
+	require.NotNil(t, cond)
+	require.Equal(t, metav1.ConditionTrue, cond.Status)
+	require.Equal(t, ocv1.ClusterObjectSetReasonAllObjectsReady, cond.Reason)
+}
+
 func Test_ClusterObjectSetReconciler_Reconcile_BuildPhasesErrorClassification(t *testing.T) {
 	const clusterObjectSetName = "test-ext-1"
 

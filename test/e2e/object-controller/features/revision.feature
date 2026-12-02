@@ -646,6 +646,58 @@ Feature: Install ClusterObjectSet
       Referenced content is invalid: resolving ref in phase "resources": key "does-not-exist" not found in Secret ${TEST_NAMESPACE}/${COS_NAME}-missing-key-secret. Fix the Secret content.
     """
 
+  Scenario: ClusterObjectSet reports PreconditionsNotMet when a referenced Secret does not exist and recovers once it is created
+    Given namespace "${TEST_NAMESPACE}" is available
+    When ClusterObjectSet is applied
+      """
+      apiVersion: olm.operatorframework.io/v1
+      kind: ClusterObjectSet
+      metadata:
+        name: ${COS_NAME}
+      spec:
+        group: ${NAME}
+        lifecycleState: Active
+        collisionProtection: Prevent
+        phases:
+        - name: resources
+          objects:
+          - type: SecretReference
+            secretRef:
+              name: ${COS_NAME}-absent-secret
+              namespace: ${TEST_NAMESPACE}
+              key: configmap
+        revision: 1
+      """
+    Then ClusterObjectSet "${COS_NAME}" reports Ready as False with Reason PreconditionsNotMet and Message includes:
+    """
+      Referenced Secret is missing: resolving ref in phase "resources": getting Secret ${TEST_NAMESPACE}/${COS_NAME}-absent-secret
+    """
+    When resource is applied
+      """
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: ${COS_NAME}-absent-secret
+        namespace: ${TEST_NAMESPACE}
+      immutable: true
+      type: olm.operatorframework.io/object-data
+      stringData:
+        configmap: |
+          {
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": {
+              "name": "test-cm-absent-secret",
+              "namespace": "${TEST_NAMESPACE}"
+            },
+            "data": {
+              "key": "value"
+            }
+          }
+      """
+    Then ClusterObjectSet "${COS_NAME}" reports Ready as True with Reason AllObjectsReady
+    And resource "configmap/test-cm-absent-secret" is installed
+
   Scenario: ClusterObjectSet reports PreconditionsNotMet when a referenced Secret has malformed content
     Given namespace "${TEST_NAMESPACE}" is available
     And resource is applied
