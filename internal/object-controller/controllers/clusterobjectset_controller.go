@@ -174,14 +174,6 @@ func (c *ClusterObjectSetReconciler) reconcile(ctx context.Context, cos *ocv1.Cl
 			markAsNotReady(cos, ocv1.ClusterObjectSetReasonPreconditionsNotMet, fmt.Sprintf("Referenced content is invalid: %v. Fix the Secret content.", err))
 			return ctrl.Result{RequeueAfter: validationRetryInterval}, nil
 		}
-		var missingErr *missingReferencedSecretError
-		if errors.As(err, &missingErr) {
-			// The referenced Secret does not exist. Secrets are not watched and the ref is
-			// immutable, so keep retrying so the revision can recover once it is created.
-			l.Error(err, "referenced Secret not found, marking revision not ready")
-			markAsNotReady(cos, ocv1.ClusterObjectSetReasonPreconditionsNotMet, fmt.Sprintf("Referenced Secret is missing: %v. Create the Secret.", err))
-			return ctrl.Result{RequeueAfter: validationRetryInterval}, nil
-		}
 		var cfgErr *configValidationError
 		if errors.As(err, &cfgErr) {
 			// Invalid revision spec; a spec edit (or a new revision) re-triggers reconciliation,
@@ -190,12 +182,19 @@ func (c *ClusterObjectSetReconciler) reconcile(ctx context.Context, cos *ocv1.Cl
 			markAsNotReady(cos, ocv1.ClusterObjectSetReasonInvalidSpecification, fmt.Sprintf("The object set spec is invalid: %v.", err))
 			return ctrl.Result{}, nil
 		}
+		if _, ok := errors.AsType[*missingReferencedSecretError](err); ok {
+			// The referenced Secret does not exist. Secrets are not watched and the ref is
+			// immutable, so keep retrying so the revision can recover once it is created.
+			l.Error(err, "referenced Secret not found, marking revision not ready")
+			markAsNotReady(cos, ocv1.ClusterObjectSetReasonPreconditionsNotMet, fmt.Sprintf("Referenced Secret is missing: %v. Create the Secret.", err))
+			return ctrl.Result{RequeueAfter: validationRetryInterval}, nil
+		}
 		// Invariant: the error sites in buildBoxcutterPhases classify every deterministic
 		// (spec/content) failure as a *configValidationError, *referencedContentError, or
-		// *missingReferencedSecretError,
-		// handled above. Anything reaching here is therefore a transient infrastructure
-		// error (e.g. listing sibling revisions or reading a referenced Secret failed), so
-		// leave Ready unchanged and return the error for a rate-limited backoff requeue.
+		// *missingReferencedSecretError, handled above. Anything reaching here is therefore
+		// a transient infrastructure error (e.g. listing sibling revisions or reading a
+		// referenced Secret failed), so leave Ready unchanged and return the error for a
+		// rate-limited backoff requeue.
 		// New deterministic failure modes added to buildBoxcutterPhases must be wrapped in
 		// one of those typed errors so they are reported rather than retried forever.
 		return ctrl.Result{}, fmt.Errorf("converting to boxcutter revision: %v", err)
