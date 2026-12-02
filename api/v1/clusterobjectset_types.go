@@ -571,8 +571,8 @@ type ClusterObjectSetStatus struct {
 	//   - False with reason ObjectsNotReady: one or more objects are still being applied or have not yet passed their readiness probes during rollout.
 	//   - False with reason Superseded: one or more objects have been adopted by a newer revision of the object set.
 	//   - False with reason ObjectCollision: one or more objects are controlled by another owner, or are unowned while collision protection prevents adoption, so this revision cannot take ownership of them.
-	//   - False with reason PreconditionsNotMet: a precondition for applying the revision is not yet satisfied (a referenced Secret is mutable or has invalid or changed content, or a preflight dry-run was rejected, e.g. an immutable field, a conflicting object, or RBAC/dependency CRDs not yet propagated); the revision keeps retrying and recovers once the precondition is met.
-	//   - False with reason InvalidSpecification: the revision spec is invalid (a malformed revision/phase object or progression probe) and requires a spec change to proceed.
+	//   - False with reason PreconditionsNotMet: a precondition for applying the revision is not yet satisfied (a referenced Secret is mutable or has invalid or changed content, a revision-wide preflight check was rejected, or a phase's preflight dry-run was rejected because RBAC or dependency CRDs have not yet propagated); the revision keeps retrying and recovers once the precondition is met.
+	//   - False with reason InvalidSpecification: the revision spec is invalid (a malformed revision/phase object or progression probe, or a phase's preflight dry-run was rejected permanently, e.g. a schema violation or an immutable field) and requires a spec change to proceed.
 	//   - False with reason Archiving: the revision is being archived and its owned objects are still being torn down.
 	//   - False with reason Archived: the revision has been archived and its objects have been torn down.
 	//
@@ -613,7 +613,9 @@ type ClusterObjectSetStatus struct {
 	CompletedAt metav1.Time `json:"completedAt,omitempty,omitzero"`
 }
 
-// ObservedPhase records the observed content digest of a resolved phase.
+// ObservedPhase reports a phase's current lifecycle state and sparse
+// diagnostics together with its pinned content digest and historical
+// completion.
 // +kubebuilder:validation:XValidation:rule="!has(oldSelf.completedAt) || has(self.completedAt)",message="completedAt cannot be removed once set"
 type ObservedPhase struct {
 	// name is the phase name matching a phase in spec.phases.
@@ -624,23 +626,48 @@ type ObservedPhase struct {
 	// +kubebuilder:validation:XValidation:rule=`!format.dns1123Label().validate(self).hasValue()`,message="the value must consist of only lowercase alphanumeric characters and hyphens, and must start and end with an alphanumeric character."
 	Name string `json:"name,omitempty"`
 
-	// status is the current state of this phase in the rollout. Must be one of
-	// InvalidSpecification, PreconditionsNotMet, Pending, Reconciling,
-	// Stabilizing, Ready, Unknown, Superseded, Archiving, or Archived.
+	// status summarizes the current lifecycle state of this phase:
+	//   - Unknown: no usable evaluation of the phase exists yet.
+	//   - Pending: application is waiting for an earlier phase, or teardown is
+	//     waiting for a later phase.
+	//   - Stabilizing: all objects are synced to this ClusterObjectSet, but at least one
+	//     progression-probe result is false or unknown.
+	//   - Ready: all objects are synced to this ClusterObjectSet and pass their
+	//     progression probes, if any are defined.
+	//   - PreconditionsNotMet: a precondition for applying the phase is not yet
+	//     satisfied, for example a rejected preflight dry-run; the ClusterObjectSet
+	//     keeps retrying and recovers once the precondition is met.
+	//   - InvalidSpecification: the phase's declared content is malformed;
+	//     correcting the configuration requires creating a replacement
+	//     ClusterObjectSet.
+	//   - ObjectCollision: one or more objects are controlled by another
+	//     owner, or are unowned while collision protection prevents adoption,
+	//     so this ClusterObjectSet cannot take ownership of them.
+	//   - Superseded: at least one object is controlled by another
+	//     ClusterObjectSet in the same group with a higher .spec.revision.
+	//   - Archiving: this is the active teardown phase and owned objects remain to be removed.
+	//   - Archived: this ClusterObjectSet's teardown responsibility for the phase is complete;
+	//     objects adopted by newer ClusterObjectSets may still exist.
+	//
+	// Superseded does not imply that progression probes pass. Failing or unknown
+	// probes may still prevent later phases from advancing.
+	// PreconditionsNotMet, InvalidSpecification, and ObjectCollision statuses
+	// do not imply a terminal failure or a fixed retry policy.
 	// +required
 	Status PhaseStatus `json:"status,omitempty"`
 
-	// completedAt is the timestamp when this phase first became Ready.
-	// Set once and never modified. Nil means the phase has never been
-	// Ready.
+	// completedAt is the timestamp when this phase was first observed Ready.
+	// Omitted until that observation. Once recorded, it cannot change or be
+	// removed, even if the phase later fails its progression probes or is
+	// superseded.
 	// +optional
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf || oldSelf == null",message="completedAt is immutable, once set"
 	CompletedAt metav1.Time `json:"completedAt,omitempty,omitzero"`
 
-	// message is a phase-level message providing context about the
-	// current status (e.g. a validation error for InvalidSpecification
-	// phases, or a summary for Pending phases). At most 1024 characters;
-	// longer messages are truncated by the controller.
+	// message provides human-readable context, such as a phase-wide validation
+	// failure or the reason a phase is waiting. Consumers must not parse this
+	// message. At most 1024 characters; longer messages are truncated by the
+	// controller.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=1024
 	// +optional
@@ -657,20 +684,23 @@ type ObservedPhase struct {
 	// +kubebuilder:validation:XValidation:rule=`self.matches('^[a-z0-9]+:[a-f0-9]+$')`,message="digest must be in the format '<algorithm>:<hex>'"
 	Digest string `json:"digest,omitempty"`
 
-	// lastTransitionTime is the last time the phase transitioned from one status to another.
+	// lastTransitionTime is the timestamp when the current status was first
+	// reported or last changed. Changes to message alone do not update this
+	// timestamp.
 	// +required
 	// +kubebuilder:validation:Type=string
 	// +kubebuilder:validation:Format=date-time
 	LastTransitionTime metav1.Time `json:"lastTransitionTime,omitempty,omitzero"`
 
-	// objectDetails lists objects in this phase that are not yet
-	// complete. For Reconciling, Pending, and Stabilizing phases, this
-	// includes probe failures, collisions, creation/update errors, and
-	// any other condition preventing completion. For Archiving phases,
-	// this lists objects still awaiting deletion. Each entry identifies
-	// the object and carries failure messages. Empty when status is
-	// Ready, Superseded, Archived, or Unknown. The list may contain at
-	// most 50 entries, matching the maximum number of objects per phase.
+	// objectDetails contains sparse current diagnostics, not a full object
+	// inventory. Include failed or unknown progression probes, ownership
+	// collisions (including independently actionable collisions in paused phases),
+	// and objects awaiting deletion in the active teardown phase. Superseded
+	// objects remain eligible for probe diagnostics when they block progression.
+	// Omit objects with no reportable diagnostics, expected pending work in paused
+	// phases, and copies of phase-wide failures. Entries are removed when their
+	// diagnostics resolve.
+	// At most 50 entries, matching the maximum number of objects per phase.
 	// +kubebuilder:validation:MaxItems=50
 	// +listType=atomic
 	// +optional
@@ -709,29 +739,33 @@ type ObjectCounts struct {
 	Ready *int64 `json:"ready,omitempty"`
 }
 
-// ObjectStatus identifies a managed object and its failure messages.
+// ObjectStatus identifies an object with current diagnostics, using the same
+// target identity fields as the declared object manifests, so status entries
+// correlate directly with the declared objects. The object may be missing or
+// controlled by a conflicting owner; it is not necessarily managed.
 type ObjectStatus struct {
-	// group is the API group of the object (empty string for core
-	// resources). At most 253 characters (DNS subdomain max).
+	// apiVersion is the API version of the object, for example "v1" or
+	// "apps/v1". It matches the apiVersion of the declared object manifest.
+	//
+	// +required
 	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=253
-	// +kubebuilder:validation:XValidation:rule=`!format.dns1123Subdomain().validate(self).hasValue()`,message="the value must be a valid DNS subdomain: lowercase alphanumeric characters, hyphens, and dots, starting and ending with an alphanumeric character."
-	// +optional
-	Group string `json:"group,omitempty"`
+	// +kubebuilder:validation:MaxLength=317
+	// +kubebuilder:validation:XValidation:rule=`self.matches('^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[a-z]([-a-z0-9]*[a-z0-9])?$')`,message="apiVersion must be a version or group/version"
+	APIVersion string `json:"apiVersion,omitempty"`
 
-	// resource is the lowercase, plural resource type of the object
-	// (for example, "pods" or "configmaps"). Must be between 1 and 63
-	// characters.
+	// kind is the kind of the object, for example "ConfigMap". It matches the
+	// kind of the declared object manifest.
+	//
+	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63
-	// +kubebuilder:validation:XValidation:rule=`!format.dns1035Label().validate(self).hasValue()`,message="the value must consist of only lowercase alphanumeric characters and hyphens, must start with a letter, and must end with an alphanumeric character."
-	// +required
-	Resource string `json:"resource,omitempty"`
+	// +kubebuilder:validation:XValidation:rule=`self.matches('^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$')`,message="kind must start with a letter and contain only letters, digits, or hyphens, ending with an alphanumeric character"
+	Kind string `json:"kind,omitempty"`
 
-	// namespace is the namespace of the object. Empty for cluster-scoped
-	// resources. At most 253 characters (DNS subdomain max).
+	// namespace is the namespace of the object. Omitted for cluster-scoped
+	// resources. At most 63 characters (DNS label max).
 	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:MaxLength=63
 	// +kubebuilder:validation:XValidation:rule=`!format.dns1123Label().validate(self).hasValue()`,message="the value must consist of only lowercase alphanumeric characters and hyphens, and must start and end with an alphanumeric character."
 	// +optional
 	Namespace string `json:"namespace,omitempty"`
@@ -744,11 +778,66 @@ type ObjectStatus struct {
 	// +required
 	Name string `json:"name,omitempty"`
 
-	// messages lists the failure reasons for this object. The maximum
-	// of 18 entries accounts for up to 16 assertion probe failures,
-	// one collision message, and one message to note truncation if necessary.
-	// Each message is at most 1024 characters; longer messages are truncated
-	// by the controller.
+	// diagnostics categorizes current object-specific problems. InvalidSpecification
+	// and PreconditionsNotMet are classified at phase level only. Diagnostics are
+	// not an event history or individual assertion results. Messages sharing a
+	// reason are grouped into one entry.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=18
+	// +listType=map
+	// +listMapKey=reason
+	// +required
+	Diagnostics []ObjectDiagnostic `json:"diagnostics,omitempty"`
+}
+
+// ObjectDiagnosticReasons are the known reason values for ObjectDiagnostic.reason.
+const (
+	// ObjectDiagnosticReasonProgressionProbeFailed indicates the object's
+	// aggregate progression probes evaluated to false.
+	ObjectDiagnosticReasonProgressionProbeFailed = "ProgressionProbeFailed"
+
+	// ObjectDiagnosticReasonProgressionProbeUnknown indicates the object's
+	// aggregate progression probes could not be determined, for example because
+	// the object's status has not yet been reported or is outdated.
+	ObjectDiagnosticReasonProgressionProbeUnknown = "ProgressionProbeUnknown"
+
+	// ObjectDiagnosticReasonObjectCollision indicates the object exists but
+	// this ClusterObjectSet cannot take ownership of it under the configured collision
+	// protection policy.
+	ObjectDiagnosticReasonObjectCollision = "ObjectCollision"
+
+	// ObjectDiagnosticReasonAwaitingDeletion indicates the object is owned by
+	// this ClusterObjectSet, has been requested for deletion, and is not yet gone from
+	// the cluster.
+	ObjectDiagnosticReasonAwaitingDeletion = "AwaitingDeletion"
+)
+
+// ObjectDiagnostic categorizes an observed object problem without exposing
+// implementation-specific actions or claiming individual assertion outcomes.
+type ObjectDiagnostic struct {
+	// reason identifies the diagnostic category:
+	//   - ProgressionProbeFailed: the object's aggregate progression probes
+	//     evaluated to false.
+	//   - ProgressionProbeUnknown: the object's aggregate progression probes
+	//     could not be determined, for example because the object's status has
+	//     not yet been reported or is outdated.
+	//   - ObjectCollision: the object exists but this ClusterObjectSet cannot take
+	//     ownership of it under the configured collision protection policy.
+	//   - AwaitingDeletion: the object is owned by this ClusterObjectSet, has been
+	//     requested for deletion, and is not yet gone from the cluster.
+	//
+	// Retryability and terminality must not be inferred from the presence of a
+	// diagnostic alone.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=1024
+	// +kubebuilder:validation:Pattern=`^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$`
+	// +required
+	Reason string `json:"reason,omitempty"`
+
+	// messages provides bounded human-readable explanations of this diagnostic.
+	// Consumers must not parse these messages. Probe messages describe an aggregate
+	// result; their number is not the number of failed assertions. AwaitingDeletion
+	// establishes that teardown is incomplete, not necessarily its underlying cause.
 	// +kubebuilder:validation:MaxItems=18
 	// +kubebuilder:validation:items:MinLength=1
 	// +kubebuilder:validation:items:MaxLength=1024
@@ -759,54 +848,52 @@ type ObjectStatus struct {
 
 // PhaseStatus describes the current state of a phase in the rollout.
 //
-// +kubebuilder:validation:Enum=InvalidSpecification;PreconditionsNotMet;Pending;Reconciling;Stabilizing;Ready;Unknown;Superseded;Archiving;Archived
+// +kubebuilder:validation:Enum=Unknown;Pending;Stabilizing;Ready;PreconditionsNotMet;InvalidSpecification;ObjectCollision;Superseded;Archiving;Archived
 type PhaseStatus string
 
 const (
-	// PhaseStatusInvalidSpecification indicates the phase failed preflight validation
-	// in a permanent way that requires a spec change to resolve (e.g. a schema
-	// violation, cross-phase object duplication, or an invalid phase name).
-	PhaseStatusInvalidSpecification PhaseStatus = "InvalidSpecification"
+	// PhaseStatusObjectCollision indicates one or more objects are controlled
+	// by another owner, or are unowned while collision protection prevents
+	// adoption, so this ClusterObjectSet cannot take ownership of them.
+	PhaseStatusObjectCollision PhaseStatus = "ObjectCollision"
 
-	// PhaseStatusPreconditionsNotMet indicates the phase failed a recoverable preflight
-	// dry-run check — for example, RBAC permissions or a dependency CRD that has not
-	// yet propagated to the cluster. The controller retries automatically; no spec
-	// change is required.
-	PhaseStatusPreconditionsNotMet PhaseStatus = "PreconditionsNotMet"
-
-	// PhaseStatusPending indicates the phase is not being actively
-	// reconciled, but the controller has checked and some objects do not
-	// match the desired state.
+	// PhaseStatusPending indicates writes are waiting for an earlier application
+	// phase or a later teardown phase.
 	PhaseStatusPending PhaseStatus = "Pending"
 
-	// PhaseStatusReconciling indicates the controller is actively applying
-	// objects in this phase and not all objects are synced yet.
-	PhaseStatusReconciling PhaseStatus = "Reconciling"
-
-	// PhaseStatusStabilizing indicates all objects in this phase are
-	// synced but some assertions are not yet passing. The controller is
-	// not actively writing; it is waiting for other controllers or
-	// external actions to bring the objects into the expected state.
+	// PhaseStatusStabilizing indicates all objects in this phase are synced to
+	// this ClusterObjectSet, but at least one progression-probe result is false or unknown.
 	PhaseStatusStabilizing PhaseStatus = "Stabilizing"
 
-	// PhaseStatusReady indicates all objects in this phase are synced
-	// and pass their assertions.
+	// PhaseStatusReady indicates all objects in this phase are synced to this
+	// ClusterObjectSet and pass their progression probes, if any are defined.
 	PhaseStatusReady PhaseStatus = "Ready"
 
-	// PhaseStatusUnknown indicates this phase was not evaluated during
-	// the most recent reconcile.
+	// PhaseStatusPreconditionsNotMet indicates a precondition for applying the
+	// phase is not yet satisfied; the ClusterObjectSet keeps retrying and
+	// recovers once the precondition is met.
+	PhaseStatusPreconditionsNotMet PhaseStatus = "PreconditionsNotMet"
+
+	// PhaseStatusInvalidSpecification indicates the phase's declared content is
+	// malformed; correcting the configuration requires creating a replacement
+	// ClusterObjectSet.
+	PhaseStatusInvalidSpecification PhaseStatus = "InvalidSpecification"
+
+	// PhaseStatusUnknown indicates no usable evaluation of this phase exists yet.
 	PhaseStatusUnknown PhaseStatus = "Unknown"
 
-	// PhaseStatusSuperseded indicates all objects in this phase have been
-	// adopted by a newer revision.
+	// PhaseStatusSuperseded indicates at least one object in this phase has been
+	// adopted by a newer ClusterObjectSet in the same group. Failing or unknown
+	// progression probes may still prevent later phases from advancing and remain
+	// visible in objectDetails.
 	PhaseStatusSuperseded PhaseStatus = "Superseded"
 
-	// PhaseStatusArchiving indicates the controller is actively deleting
-	// objects in this phase.
+	// PhaseStatusArchiving indicates this is the active teardown phase and
+	// owned objects remain to be removed.
 	PhaseStatusArchiving PhaseStatus = "Archiving"
 
-	// PhaseStatusArchived indicates all objects in this phase have
-	// been deleted from the cluster.
+	// PhaseStatusArchived indicates this ClusterObjectSet's teardown responsibility for
+	// the phase is complete. Objects adopted by newer ClusterObjectSets may still exist.
 	PhaseStatusArchived PhaseStatus = "Archived"
 )
 

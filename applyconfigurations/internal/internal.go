@@ -478,6 +478,18 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: total
       type:
         scalar: numeric
+- name: com.github.operator-framework.operator-controller.api.v1.ObjectDiagnostic
+  map:
+    fields:
+    - name: messages
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: atomic
+    - name: reason
+      type:
+        scalar: string
 - name: com.github.operator-framework.operator-controller.api.v1.ObjectSelector
   map:
     fields:
@@ -493,22 +505,24 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.operator-framework.operator-controller.api.v1.ObjectStatus
   map:
     fields:
-    - name: group
+    - name: apiVersion
       type:
         scalar: string
-    - name: messages
+    - name: diagnostics
       type:
         list:
           elementType:
-            scalar: string
-          elementRelationship: atomic
+            namedType: com.github.operator-framework.operator-controller.api.v1.ObjectDiagnostic
+          elementRelationship: associative
+          keys:
+          - reason
+    - name: kind
+      type:
+        scalar: string
     - name: name
       type:
         scalar: string
     - name: namespace
-      type:
-        scalar: string
-    - name: resource
       type:
         scalar: string
 - name: com.github.operator-framework.operator-controller.api.v1.ObjectType

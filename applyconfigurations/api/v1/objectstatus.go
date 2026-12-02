@@ -21,27 +21,28 @@ package v1
 // ObjectStatusApplyConfiguration represents a declarative configuration of the ObjectStatus type for use
 // with apply.
 //
-// ObjectStatus identifies a managed object and its failure messages.
+// ObjectStatus identifies an object with current diagnostics, using the same
+// target identity fields as the declared object manifests, so status entries
+// correlate directly with the declared objects. The object may be missing or
+// controlled by a conflicting owner; it is not necessarily managed.
 type ObjectStatusApplyConfiguration struct {
-	// group is the API group of the object (empty string for core
-	// resources). At most 253 characters (DNS subdomain max).
-	Group *string `json:"group,omitempty"`
-	// resource is the lowercase, plural resource type of the object
-	// (for example, "pods" or "configmaps"). Must be between 1 and 63
-	// characters.
-	Resource *string `json:"resource,omitempty"`
-	// namespace is the namespace of the object. Empty for cluster-scoped
-	// resources. At most 253 characters (DNS subdomain max).
+	// apiVersion is the API version of the object, for example "v1" or
+	// "apps/v1". It matches the apiVersion of the declared object manifest.
+	APIVersion *string `json:"apiVersion,omitempty"`
+	// kind is the kind of the object, for example "ConfigMap". It matches the
+	// kind of the declared object manifest.
+	Kind *string `json:"kind,omitempty"`
+	// namespace is the namespace of the object. Omitted for cluster-scoped
+	// resources. At most 63 characters (DNS label max).
 	Namespace *string `json:"namespace,omitempty"`
 	// name is the name of the object. Must be between 1 and 253
 	// characters (DNS subdomain max).
 	Name *string `json:"name,omitempty"`
-	// messages lists the failure reasons for this object. The maximum
-	// of 18 entries accounts for up to 16 assertion probe failures,
-	// one collision message, and one message to note truncation if necessary.
-	// Each message is at most 1024 characters; longer messages are truncated
-	// by the controller.
-	Messages []string `json:"messages,omitempty"`
+	// diagnostics categorizes current object-specific problems. InvalidSpecification
+	// and PreconditionsNotMet are classified at phase level only. Diagnostics are
+	// not an event history or individual assertion results. Messages sharing a
+	// reason are grouped into one entry.
+	Diagnostics []ObjectDiagnosticApplyConfiguration `json:"diagnostics,omitempty"`
 }
 
 // ObjectStatusApplyConfiguration constructs a declarative configuration of the ObjectStatus type for use with
@@ -50,19 +51,19 @@ func ObjectStatus() *ObjectStatusApplyConfiguration {
 	return &ObjectStatusApplyConfiguration{}
 }
 
-// WithGroup sets the Group field in the declarative configuration to the given value
+// WithAPIVersion sets the APIVersion field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Group field is set to the value of the last call.
-func (b *ObjectStatusApplyConfiguration) WithGroup(value string) *ObjectStatusApplyConfiguration {
-	b.Group = &value
+// If called multiple times, the APIVersion field is set to the value of the last call.
+func (b *ObjectStatusApplyConfiguration) WithAPIVersion(value string) *ObjectStatusApplyConfiguration {
+	b.APIVersion = &value
 	return b
 }
 
-// WithResource sets the Resource field in the declarative configuration to the given value
+// WithKind sets the Kind field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Resource field is set to the value of the last call.
-func (b *ObjectStatusApplyConfiguration) WithResource(value string) *ObjectStatusApplyConfiguration {
-	b.Resource = &value
+// If called multiple times, the Kind field is set to the value of the last call.
+func (b *ObjectStatusApplyConfiguration) WithKind(value string) *ObjectStatusApplyConfiguration {
+	b.Kind = &value
 	return b
 }
 
@@ -82,12 +83,15 @@ func (b *ObjectStatusApplyConfiguration) WithName(value string) *ObjectStatusApp
 	return b
 }
 
-// WithMessages adds the given value to the Messages field in the declarative configuration
+// WithDiagnostics adds the given value to the Diagnostics field in the declarative configuration
 // and returns the receiver, so that objects can be build by chaining "With" function invocations.
-// If called multiple times, values provided by each call will be appended to the Messages field.
-func (b *ObjectStatusApplyConfiguration) WithMessages(values ...string) *ObjectStatusApplyConfiguration {
+// If called multiple times, values provided by each call will be appended to the Diagnostics field.
+func (b *ObjectStatusApplyConfiguration) WithDiagnostics(values ...*ObjectDiagnosticApplyConfiguration) *ObjectStatusApplyConfiguration {
 	for i := range values {
-		b.Messages = append(b.Messages, values[i])
+		if values[i] == nil {
+			panic("nil value passed to WithDiagnostics")
+		}
+		b.Diagnostics = append(b.Diagnostics, *values[i])
 	}
 	return b
 }

@@ -675,6 +675,24 @@ _Appears in:_
 
 
 
+#### ObjectDiagnostic
+
+
+
+ObjectDiagnostic categorizes an observed object problem without exposing
+implementation-specific actions or claiming individual assertion outcomes.
+
+
+
+_Appears in:_
+- [ObjectStatus](#objectstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `reason` _string_ | reason identifies the diagnostic category:<br />  - ProgressionProbeFailed: the object's aggregate progression probes<br />    evaluated to false.<br />  - ProgressionProbeUnknown: the object's aggregate progression probes<br />    could not be determined, for example because the object's status has<br />    not yet been reported or is outdated.<br />  - ObjectCollision: the object exists but this ClusterObjectSet cannot take<br />    ownership of it under the configured collision protection policy.<br />  - AwaitingDeletion: the object is owned by this ClusterObjectSet, has been<br />    requested for deletion, and is not yet gone from the cluster.<br />Retryability and terminality must not be inferred from the presence of a<br />diagnostic alone. |  | MaxLength: 1024 <br />MinLength: 1 <br />Pattern: `^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$` <br />Required: \{\} <br /> |
+| `messages` _string array_ | messages provides bounded human-readable explanations of this diagnostic.<br />Consumers must not parse these messages. Probe messages describe an aggregate<br />result; their number is not the number of failed assertions. AwaitingDeletion<br />establishes that teardown is incomplete, not necessarily its underlying cause. |  | MaxItems: 18 <br />items:MaxLength: 1024 <br />items:MinLength: 1 <br />Optional: \{\} <br /> |
+
+
 #### ObjectSelector
 
 

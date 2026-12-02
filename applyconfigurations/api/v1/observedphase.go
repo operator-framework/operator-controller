@@ -26,37 +26,67 @@ import (
 // ObservedPhaseApplyConfiguration represents a declarative configuration of the ObservedPhase type for use
 // with apply.
 //
-// ObservedPhase records the observed content digest of a resolved phase.
+// ObservedPhase reports a phase's current lifecycle state and sparse
+// diagnostics together with its pinned content digest and historical
+// completion.
 type ObservedPhaseApplyConfiguration struct {
 	// name is the phase name matching a phase in spec.phases.
 	Name *string `json:"name,omitempty"`
-	// status is the current state of this phase in the rollout. Must be one of
-	// InvalidSpecification, PreconditionsNotMet, Pending, Reconciling,
-	// Stabilizing, Ready, Unknown, Superseded, Archiving, or Archived.
+	// status summarizes the current lifecycle state of this phase:
+	// - Unknown: no usable evaluation of the phase exists yet.
+	// - Pending: application is waiting for an earlier phase, or teardown is
+	// waiting for a later phase.
+	// - Stabilizing: all objects are synced to this ClusterObjectSet, but at least one
+	// progression-probe result is false or unknown.
+	// - Ready: all objects are synced to this ClusterObjectSet and pass their
+	// progression probes, if any are defined.
+	// - PreconditionsNotMet: a precondition for applying the phase is not yet
+	// satisfied, for example a rejected preflight dry-run; the ClusterObjectSet
+	// keeps retrying and recovers once the precondition is met.
+	// - InvalidSpecification: the phase's declared content is malformed;
+	// correcting the configuration requires creating a replacement
+	// ClusterObjectSet.
+	// - ObjectCollision: one or more objects are controlled by another
+	// owner, or are unowned while collision protection prevents adoption,
+	// so this ClusterObjectSet cannot take ownership of them.
+	// - Superseded: at least one object is controlled by another
+	// ClusterObjectSet in the same group with a higher .spec.revision.
+	// - Archiving: this is the active teardown phase and owned objects remain to be removed.
+	// - Archived: this ClusterObjectSet's teardown responsibility for the phase is complete;
+	// objects adopted by newer ClusterObjectSets may still exist.
+	//
+	// Superseded does not imply that progression probes pass. Failing or unknown
+	// probes may still prevent later phases from advancing.
+	// PreconditionsNotMet, InvalidSpecification, and ObjectCollision statuses
+	// do not imply a terminal failure or a fixed retry policy.
 	Status *apiv1.PhaseStatus `json:"status,omitempty"`
-	// completedAt is the timestamp when this phase first became Ready.
-	// Set once and never modified. Nil means the phase has never been
-	// Ready.
+	// completedAt is the timestamp when this phase was first observed Ready.
+	// Omitted until that observation. Once recorded, it cannot change or be
+	// removed, even if the phase later fails its progression probes or is
+	// superseded.
 	CompletedAt *metav1.Time `json:"completedAt,omitempty"`
-	// message is a phase-level message providing context about the
-	// current status (e.g. a validation error for InvalidSpecification
-	// phases, or a summary for Pending phases). At most 1024 characters;
-	// longer messages are truncated by the controller.
+	// message provides human-readable context, such as a phase-wide validation
+	// failure or the reason a phase is waiting. Consumers must not parse this
+	// message. At most 1024 characters; longer messages are truncated by the
+	// controller.
 	Message *string `json:"message,omitempty"`
 	// digest is the digest of the phase's resolved object content
 	// at first successful resolution, in the format "<algorithm>:<hex>".
 	// Currently, sha256 is the only supported algorithm.
 	Digest *string `json:"digest,omitempty"`
-	// lastTransitionTime is the last time the phase transitioned from one status to another.
+	// lastTransitionTime is the timestamp when the current status was first
+	// reported or last changed. Changes to message alone do not update this
+	// timestamp.
 	LastTransitionTime *metav1.Time `json:"lastTransitionTime,omitempty"`
-	// objectDetails lists objects in this phase that are not yet
-	// complete. For Reconciling, Pending, and Stabilizing phases, this
-	// includes probe failures, collisions, creation/update errors, and
-	// any other condition preventing completion. For Archiving phases,
-	// this lists objects still awaiting deletion. Each entry identifies
-	// the object and carries failure messages. Empty when status is
-	// Ready, Superseded, Archived, or Unknown. The list may contain at
-	// most 50 entries, matching the maximum number of objects per phase.
+	// objectDetails contains sparse current diagnostics, not a full object
+	// inventory. Include failed or unknown progression probes, ownership
+	// collisions (including independently actionable collisions in paused phases),
+	// and objects awaiting deletion in the active teardown phase. Superseded
+	// objects remain eligible for probe diagnostics when they block progression.
+	// Omit objects with no reportable diagnostics, expected pending work in paused
+	// phases, and copies of phase-wide failures. Entries are removed when their
+	// diagnostics resolve.
+	// At most 50 entries, matching the maximum number of objects per phase.
 	ObjectDetails []ObjectStatusApplyConfiguration `json:"objectDetails,omitempty"`
 }
 

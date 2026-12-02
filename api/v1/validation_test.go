@@ -413,3 +413,142 @@ func TestClusterObjectSetDigestImmutable(t *testing.T) {
 	err := c.Status().Update(t.Context(), cos)
 	require.True(t, errors.IsInvalid(err), "expected update to fail as invalid, but got: %v", err)
 }
+
+func TestClusterObjectSetObservedPhaseValidation(t *testing.T) {
+	c := newClient(t)
+
+	validDetail := func() ObjectStatus {
+		return ObjectStatus{
+			APIVersion:  "apps/v1",
+			Kind:        "Deployment",
+			Namespace:   "ns",
+			Name:        "d",
+			Diagnostics: []ObjectDiagnostic{{Reason: ObjectDiagnosticReasonProgressionProbeFailed, Messages: []string{"m"}}},
+		}
+	}
+
+	for _, tc := range []struct {
+		name        string
+		cosName     string
+		phase       ObservedPhase
+		wantInvalid string
+	}{
+		{
+			name:    "objectDetails with diagnostics is valid",
+			cosName: "cos-phase-valid-1",
+			phase:   ObservedPhase{Status: PhaseStatusStabilizing, ObjectDetails: []ObjectStatus{validDetail()}},
+		},
+		{
+			name:    "ObjectCollision status is valid",
+			cosName: "cos-phase-collision-1",
+			phase:   ObservedPhase{Status: PhaseStatusObjectCollision},
+		},
+		{
+			name:        "Reconciling status is rejected",
+			cosName:     "cos-phase-reconciling-1",
+			phase:       ObservedPhase{Status: PhaseStatus("Reconciling")},
+			wantInvalid: "Unsupported value",
+		},
+		{
+			name:    "objectDetails entry requires diagnostics",
+			cosName: "cos-phase-nodiag-1",
+			phase: ObservedPhase{Status: PhaseStatusStabilizing, ObjectDetails: []ObjectStatus{
+				{APIVersion: "apps/v1", Kind: "Deployment", Name: "d"},
+			}},
+			wantInvalid: "diagnostics",
+		},
+		{
+			name:    "diagnostics reasons must be unique",
+			cosName: "cos-phase-dupdiag-1",
+			phase: ObservedPhase{Status: PhaseStatusStabilizing, ObjectDetails: []ObjectStatus{{
+				APIVersion: "apps/v1", Kind: "Deployment", Name: "d",
+				Diagnostics: []ObjectDiagnostic{
+					{Reason: ObjectDiagnosticReasonProgressionProbeFailed},
+					{Reason: ObjectDiagnosticReasonProgressionProbeFailed},
+				},
+			}}},
+			wantInvalid: "Duplicate value",
+		},
+		{
+			name:    "apiVersion must be a version or group/version",
+			cosName: "cos-phase-badapiversion-1",
+			phase: ObservedPhase{Status: PhaseStatusStabilizing, ObjectDetails: []ObjectStatus{func() ObjectStatus {
+				d := validDetail()
+				d.APIVersion = "Apps/V1"
+				return d
+			}()}},
+			wantInvalid: "apiVersion must be a version or group/version",
+		},
+		{
+			name:    "kind is required",
+			cosName: "cos-phase-nokind-1",
+			phase: ObservedPhase{Status: PhaseStatusStabilizing, ObjectDetails: []ObjectStatus{func() ObjectStatus {
+				d := validDetail()
+				d.Kind = ""
+				return d
+			}()}},
+			wantInvalid: "kind: Required value",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cos := &ClusterObjectSet{
+				ObjectMeta: metav1.ObjectMeta{Name: tc.cosName},
+				Spec: ClusterObjectSetSpec{
+					Group:          strings.TrimSuffix(tc.cosName, "-1"),
+					Revision:       1,
+					LifecycleState: ClusterObjectSetLifecycleStateActive,
+					ClusterObjectSetContent: ClusterObjectSetContent{
+						CollisionProtection: CollisionProtectionPrevent,
+						Phases:              []ClusterObjectSetPhase{{Name: "deploy", Objects: []ClusterObjectSetObject{}}},
+					},
+				},
+			}
+			require.NoError(t, c.Create(t.Context(), cos))
+
+			phase := tc.phase
+			phase.Name = "deploy"
+			phase.Digest = "sha256:abc123"
+			phase.LastTransitionTime = metav1.Now()
+			cos.Status.ObservedPhases = []ObservedPhase{phase}
+			err := c.Status().Update(t.Context(), cos)
+			if tc.wantInvalid == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.True(t, errors.IsInvalid(err), "expected update to fail as invalid, but got: %v", err)
+			require.ErrorContains(t, err, tc.wantInvalid)
+		})
+	}
+}
+
+func TestClusterObjectSetObservedPhaseCompletedAtCannotBeRemoved(t *testing.T) {
+	c := newClient(t)
+
+	cos := &ClusterObjectSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "cos-phase-completedat-noremove-1"},
+		Spec: ClusterObjectSetSpec{
+			Group:          "cos-phase-completedat-noremove",
+			Revision:       1,
+			LifecycleState: ClusterObjectSetLifecycleStateActive,
+			ClusterObjectSetContent: ClusterObjectSetContent{
+				CollisionProtection: CollisionProtectionPrevent,
+				Phases:              []ClusterObjectSetPhase{{Name: "deploy", Objects: []ClusterObjectSetObject{}}},
+			},
+		},
+	}
+	require.NoError(t, c.Create(t.Context(), cos))
+
+	cos.Status.ObservedPhases = []ObservedPhase{{
+		Name:               "deploy",
+		Digest:             "sha256:abc123",
+		Status:             PhaseStatusReady,
+		CompletedAt:        metav1.NewTime(time.Date(2022, 1, 1, 0, 0, 0, 0, time.UTC)),
+		LastTransitionTime: metav1.Now(),
+	}}
+	require.NoError(t, c.Status().Update(t.Context(), cos))
+
+	cos.Status.ObservedPhases[0].CompletedAt = metav1.Time{}
+	err := c.Status().Update(t.Context(), cos)
+	require.True(t, errors.IsInvalid(err), "expected removal to fail as invalid, but got: %v", err)
+	require.ErrorContains(t, err, "completedAt cannot be removed once set")
+}
