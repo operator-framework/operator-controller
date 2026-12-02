@@ -723,6 +723,14 @@ func buildProgressionProbes(progressionProbes []ocv1.ProgressionProbe) (probing.
 			case ocv1.ProbeTypeFieldValue:
 				fieldValueProbe := probing.FieldValueProbe(probe.FieldValue)
 				assertions = append(assertions, &fieldValueProbe)
+			case ocv1.ProbeTypeCEL:
+				// NewCELProbe compiles and type-checks the rule; admission does not, so a
+				// rule that fails to compile or is not boolean is invalid configuration.
+				celProbe, err := probing.NewCELProbe(probe.CEL.Rule, probe.CEL.Message)
+				if err != nil {
+					return nil, &configValidationError{fmt.Errorf("a progression probe has an invalid CEL rule %q: %w", probe.CEL.Rule, err)}
+				}
+				assertions = append(assertions, celProbe)
 			default:
 				return nil, &configValidationError{fmt.Errorf("unknown progression probe assertion type %q", probe.Type)}
 			}

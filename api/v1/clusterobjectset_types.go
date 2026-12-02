@@ -263,6 +263,7 @@ const (
 	ProbeTypeConditionEqual ProbeType = "ConditionEqual"
 	ProbeTypeFieldsEqual    ProbeType = "FieldsEqual"
 	ProbeTypeFieldValue     ProbeType = "FieldValue"
+	ProbeTypeCEL            ProbeType = "CEL"
 )
 
 // Assertion is a discriminated union which defines the probe type and definition used as an assertion.
@@ -270,17 +271,19 @@ const (
 // +kubebuilder:validation:XValidation:rule="self.type == 'ConditionEqual' ?has(self.conditionEqual) : !has(self.conditionEqual)",message="conditionEqual is required when type is ConditionEqual, and forbidden otherwise"
 // +kubebuilder:validation:XValidation:rule="self.type == 'FieldsEqual' ?has(self.fieldsEqual) : !has(self.fieldsEqual)",message="fieldsEqual is required when type is FieldsEqual, and forbidden otherwise"
 // +kubebuilder:validation:XValidation:rule="self.type == 'FieldValue' ?has(self.fieldValue) : !has(self.fieldValue)",message="fieldValue is required when type is FieldValue, and forbidden otherwise"
+// +kubebuilder:validation:XValidation:rule="self.type == 'CEL' ?has(self.cel) : !has(self.cel)",message="cel is required when type is CEL, and forbidden otherwise"
 type Assertion struct {
 	// type is a required field which specifies the type of probe to use.
 	//
-	// The allowed probe types are "ConditionEqual", "FieldsEqual", and "FieldValue".
+	// The allowed probe types are "ConditionEqual", "FieldsEqual", "FieldValue", and "CEL".
 	//
 	// When set to "ConditionEqual", the probe checks objects that have reached a condition of specified type and status.
 	// When set to "FieldsEqual", the probe checks that the values found at two provided field paths are matching.
 	// When set to "FieldValue", the probe checks that the value found at the provided field path matches what was specified.
+	// When set to "CEL", the probe evaluates a boolean CEL rule against the object.
 	//
 	// +unionDiscriminator
-	// +kubebuilder:validation:Enum=ConditionEqual;FieldsEqual;FieldValue
+	// +kubebuilder:validation:Enum=ConditionEqual;FieldsEqual;FieldValue;CEL
 	// +required
 	// <opcon:experimental>
 	Type ProbeType `json:"type,omitempty"`
@@ -305,6 +308,60 @@ type Assertion struct {
 	// +optional
 	// <opcon:experimental>
 	FieldValue FieldValueProbe `json:"fieldValue,omitzero"`
+
+	// cel contains a boolean CEL rule evaluated against the object's live state.
+	// A False result reports the configured message; an evaluation error produces
+	// Unknown and reports the error instead. Compilation and boolean result-type
+	// checking occur before evaluation, not during CR admission.
+	// Required when type is "CEL", and forbidden otherwise.
+	//
+	// +unionMember
+	// +optional
+	// <opcon:experimental>
+	CEL ProbeCELSpec `json:"cel,omitzero"`
+}
+
+// ProbeCELSpec uses Common Expression Language (CEL) to probe an object.
+// CEL rules must evaluate to a boolean to be valid. The variable self refers to
+// the live Kubernetes resource selected by the enclosing progression probe,
+// including its status.
+// See:
+// https://kubernetes.io/docs/reference/using-api/cel
+// https://github.com/google/cel-go
+type ProbeCELSpec struct {
+	// rule is the CEL expression to evaluate. The dynamically typed variable self
+	// refers to the live Kubernetes resource selected by the enclosing progression
+	// probe, including its status.
+	//
+	// The controller compiles and type-checks rule before evaluation. Its inferred
+	// result type must be boolean; compilation failures and non-boolean result types
+	// are invalid configuration. CR admission validates only the configuration's
+	// structure and string bounds, not CEL syntax or types.
+	//
+	// True passes the probe. False fails it and reports message. An evaluation
+	// error, such as an unguarded missing-field access, produces Unknown and reports
+	// the error instead of message.
+	//
+	// See https://kubernetes.io/docs/reference/using-api/cel and
+	// https://github.com/google/cel-go.
+	//
+	// +kubebuilder:example="self.metadata.name == \"Hans\""
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=1024
+	// +required
+	// <opcon:experimental>
+	Rule string `json:"rule,omitempty"`
+
+	// message is the human-readable explanation reported only when rule evaluates
+	// to False. Evaluation errors produce Unknown and report the error instead.
+	// Consumers must not parse this message.
+	//
+	// +kubebuilder:example="Object must be named Hans"
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=1024
+	// +required
+	// <opcon:experimental>
+	Message string `json:"message,omitempty"`
 }
 
 // ConditionEqualProbe defines the condition type and status required for the probe to succeed.

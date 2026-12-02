@@ -805,6 +805,80 @@ func TestClusterObjectSetValidity(t *testing.T) {
 			valid:         false,
 			expectedError: "spec.progressionProbes: Too many",
 		},
+		"progressionProbe with GroupKind selector and CEL assertion is valid": {
+			spec: probeSpec("validity-case-42", ProgressionProbe{
+				Selector: validGroupKindSelector(),
+				Assertions: []Assertion{
+					{
+						Type: ProbeTypeCEL,
+						CEL:  ProbeCELSpec{Rule: `self.data.ready == "true"`, Message: "ConfigMap must be ready"},
+					},
+				},
+			}),
+			valid: true,
+		},
+		"progressionProbe CEL assertion requires cel": {
+			spec: probeSpec("validity-case-43", ProgressionProbe{
+				Selector:   validGroupKindSelector(),
+				Assertions: []Assertion{{Type: ProbeTypeCEL}},
+			}),
+			valid:         false,
+			expectedError: "cel is required when type is CEL, and forbidden otherwise",
+		},
+		"progressionProbe assertion forbids cel when type is not CEL": {
+			spec: probeSpec("validity-case-44", ProgressionProbe{
+				Selector: validGroupKindSelector(),
+				Assertions: []Assertion{
+					{
+						Type:           ProbeTypeConditionEqual,
+						ConditionEqual: ConditionEqualProbe{Type: "Ready", Status: "True"},
+						CEL:            ProbeCELSpec{Rule: "true", Message: "never"},
+					},
+				},
+			}),
+			valid:         false,
+			expectedError: "cel is required when type is CEL, and forbidden otherwise",
+		},
+		"progressionProbe CEL assertion requires rule": {
+			spec: probeSpec("validity-case-45", ProgressionProbe{
+				Selector: validGroupKindSelector(),
+				Assertions: []Assertion{
+					{Type: ProbeTypeCEL, CEL: ProbeCELSpec{Message: "ConfigMap must be ready"}},
+				},
+			}),
+			valid:         false,
+			expectedError: "cel.rule: Required value",
+		},
+		"progressionProbe CEL assertion requires message": {
+			spec: probeSpec("validity-case-46", ProgressionProbe{
+				Selector: validGroupKindSelector(),
+				Assertions: []Assertion{
+					{Type: ProbeTypeCEL, CEL: ProbeCELSpec{Rule: "true"}},
+				},
+			}),
+			valid:         false,
+			expectedError: "cel.message: Required value",
+		},
+		"progressionProbe CEL rule must be at most 1024 characters": {
+			spec: probeSpec("validity-case-47", ProgressionProbe{
+				Selector: validGroupKindSelector(),
+				Assertions: []Assertion{
+					{Type: ProbeTypeCEL, CEL: ProbeCELSpec{Rule: strings.Repeat("a", 1025), Message: "ConfigMap must be ready"}},
+				},
+			}),
+			valid:         false,
+			expectedError: "cel.rule: Too long",
+		},
+		"progressionProbe CEL message must be at most 1024 characters": {
+			spec: probeSpec("validity-case-48", ProgressionProbe{
+				Selector: validGroupKindSelector(),
+				Assertions: []Assertion{
+					{Type: ProbeTypeCEL, CEL: ProbeCELSpec{Rule: "true", Message: strings.Repeat("a", 1025)}},
+				},
+			}),
+			valid:         false,
+			expectedError: "cel.message: Too long",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cos := &ClusterObjectSet{
