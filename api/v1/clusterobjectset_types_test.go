@@ -1107,7 +1107,7 @@ func configMap() unstructured.Unstructured {
 }
 
 // TestObjectCountsSerialization verifies the per-count serialization semantics of
-// the required *int64 count fields. total/present/synced/ready are all required but
+// the required *int64 count fields. total/present/synced/ready/superseded/colliding are all required but
 // are pointers with omitempty so the controller can distinguish a count it has not
 // computed (nil) from one it has computed as zero (a pointer to 0):
 //   - A count explicitly set to 0 (e.g. ready=0 while a phase is rolling out, or
@@ -1115,14 +1115,14 @@ func configMap() unstructured.Unstructured {
 //   - A count left unset (nil) is omitted entirely, not serialized as 0.
 func TestObjectCountsSerialization(t *testing.T) {
 	// A count explicitly set to 0 serializes as 0 rather than being omitted.
-	data, err := json.Marshal(ObjectCounts{Total: ptr.To(int64(1)), Present: ptr.To(int64(1)), Synced: ptr.To(int64(1)), Ready: ptr.To(int64(0))})
+	data, err := json.Marshal(ObjectCounts{Total: ptr.To(int64(1)), Present: ptr.To(int64(1)), Synced: ptr.To(int64(1)), Ready: ptr.To(int64(0)), Superseded: ptr.To(int64(0)), Colliding: ptr.To(int64(0))})
 	require.NoError(t, err)
-	require.JSONEq(t, `{"total":1,"present":1,"synced":1,"ready":0}`, string(data))
+	require.JSONEq(t, `{"total":1,"present":1,"synced":1,"ready":0,"superseded":0,"colliding":0}`, string(data))
 
 	// Every count explicitly set to 0 is serialized; none is omitted.
-	data, err = json.Marshal(ObjectCounts{Total: ptr.To(int64(0)), Present: ptr.To(int64(0)), Synced: ptr.To(int64(0)), Ready: ptr.To(int64(0))})
+	data, err = json.Marshal(ObjectCounts{Total: ptr.To(int64(0)), Present: ptr.To(int64(0)), Synced: ptr.To(int64(0)), Ready: ptr.To(int64(0)), Superseded: ptr.To(int64(0)), Colliding: ptr.To(int64(0))})
 	require.NoError(t, err)
-	require.JSONEq(t, `{"total":0,"present":0,"synced":0,"ready":0}`, string(data))
+	require.JSONEq(t, `{"total":0,"present":0,"synced":0,"ready":0,"superseded":0,"colliding":0}`, string(data))
 
 	// An unset (nil) count is omitted rather than serialized as 0.
 	data, err = json.Marshal(ObjectCounts{Total: ptr.To(int64(1)), Present: ptr.To(int64(1)), Synced: ptr.To(int64(1))})

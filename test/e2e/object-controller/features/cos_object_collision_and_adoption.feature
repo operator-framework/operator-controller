@@ -53,6 +53,7 @@ Feature: ClusterObjectSet object collision and adoption
     """
       Cannot take ownership of 1 object(s) in phase "resources" because they are owned by another controller or already exist.
     """
+    And ClusterObjectSet "${COS_NAME}" reports aggregate object counts: total=1, present=0, synced=0, ready=0, superseded=0, colliding=1
     And resource "configmap/shared-cm" matches
       """
       data:
