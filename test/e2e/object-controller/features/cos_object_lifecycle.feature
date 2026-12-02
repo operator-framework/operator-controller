@@ -76,7 +76,7 @@ Feature: Standalone ClusterObjectSet object lifecycle
       data:
         value: unchanged
       """
-    And ClusterObjectSet "${NAME}-2" reports aggregate object counts: total=1, present=1, synced=1, ready=1
+    And ClusterObjectSet "${NAME}-2" reports aggregate object counts: total=1, present=1, synced=1, ready=1, superseded=0, colliding=0
 
   Scenario: Later phases stay blocked across reconciles until each earlier probe passes
     When ClusterObjectSet is applied
@@ -171,4 +171,4 @@ Feature: Standalone ClusterObjectSet object lifecycle
       | ready | true  |
     Then ClusterObjectSet "${COS_NAME}" reports Ready as True with Reason AllObjectsReady
     And resource "configmap/third" is installed
-    And ClusterObjectSet "${COS_NAME}" reports aggregate object counts: total=3, present=3, synced=3, ready=3
+    And ClusterObjectSet "${COS_NAME}" reports aggregate object counts: total=3, present=3, synced=3, ready=3, superseded=0, colliding=0

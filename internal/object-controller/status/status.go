@@ -21,10 +21,12 @@ import (
 // zeroObjectCounts returns an ObjectCounts aggregate initialized to zero.
 func zeroObjectCounts() ocv1.ObjectCounts {
 	return ocv1.ObjectCounts{
-		Total:   new(int64(0)),
-		Present: new(int64(0)),
-		Synced:  new(int64(0)),
-		Ready:   new(int64(0)),
+		Total:      new(int64(0)),
+		Present:    new(int64(0)),
+		Synced:     new(int64(0)),
+		Ready:      new(int64(0)),
+		Superseded: new(int64(0)),
+		Colliding:  new(int64(0)),
 	}
 }
 
@@ -37,6 +39,8 @@ func addObjectCounts(agg *ocv1.ObjectCounts, counts ocv1.ObjectCounts) {
 	*agg.Present += ptr.Deref(counts.Present, 0)
 	*agg.Synced += ptr.Deref(counts.Synced, 0)
 	*agg.Ready += ptr.Deref(counts.Ready, 0)
+	*agg.Superseded += ptr.Deref(counts.Superseded, 0)
+	*agg.Colliding += ptr.Deref(counts.Colliding, 0)
 }
 
 func UpdateObservedPhasesForReconcile(mapper apimeta.RESTMapper, objSet *ocv1.ClusterObjectSet, rres machinery.RevisionResult, now metav1.Time) {
@@ -71,12 +75,8 @@ func UpdateObservedPhasesForReconcile(mapper apimeta.RESTMapper, objSet *ocv1.Cl
 		}
 		// Per-phase counts are computed locally to derive the phase status and to
 		// feed the object-set aggregate; they are not persisted on the phase status.
-		phaseObjectCounts := ocv1.ObjectCounts{
-			Total:   new(phaseTotals[pres.GetName()]),
-			Present: new(int64(0)),
-			Synced:  new(int64(0)),
-			Ready:   new(int64(0)),
-		}
+		phaseObjectCounts := zeroObjectCounts()
+		phaseObjectCounts.Total = new(phaseTotals[pres.GetName()])
 
 		if pres.GetValidationError() != nil {
 			if !precedingPhasesComplete {
@@ -102,27 +102,34 @@ func UpdateObservedPhasesForReconcile(mapper apimeta.RESTMapper, objSet *ocv1.Cl
 
 		isPaused := false
 		for _, pobj := range pres.GetObjects() {
-			if pobj.IsComplete() {
-				*phaseObjectCounts.Ready++
-			}
+			synced := false
 			switch pobj.Action() {
 			case machinery.ActionCreated:
 				if !pobj.IsPaused() {
 					*phaseObjectCounts.Present++
-					*phaseObjectCounts.Synced++
+					synced = true
 				}
 			case machinery.ActionIdle:
 				*phaseObjectCounts.Present++
-				*phaseObjectCounts.Synced++
+				synced = true
 			case machinery.ActionProgressed:
+				// Adopted by a newer sibling revision: present, but not synced to this one.
 				*phaseObjectCounts.Present++
+				*phaseObjectCounts.Superseded++
 			case machinery.ActionUpdated, machinery.ActionRecovered:
 				*phaseObjectCounts.Present++
-				if !pobj.IsPaused() {
-					*phaseObjectCounts.Synced++
-				}
+				synced = !pobj.IsPaused()
 			case machinery.ActionCollision:
-				// TODO: collect object collisions and put in status
+				// Adoption refused by collision protection. Counted even in a paused phase:
+				// a collision does not resolve by rolling out earlier phases.
+				*phaseObjectCounts.Colliding++
+			}
+
+			if synced {
+				*phaseObjectCounts.Synced++
+				if pobj.IsComplete() {
+					*phaseObjectCounts.Ready++
+				}
 			}
 
 			// track for phase status derivation
@@ -193,12 +200,9 @@ func UpdateObservedPhasesForTeardown(mapper apimeta.RESTMapper, objSet *ocv1.Clu
 
 		// Per-phase counts feed the object-set aggregate but are not persisted
 		// on the phase status.
-		counts := ocv1.ObjectCounts{
-			Total:   new(phaseTotals[pres.GetName()]),
-			Present: new(int64(len(pres.Waiting()))),
-			Synced:  new(int64(0)),
-			Ready:   new(int64(0)),
-		}
+		counts := zeroObjectCounts()
+		counts.Total = new(phaseTotals[pres.GetName()])
+		counts.Present = new(int64(len(pres.Waiting())))
 		addObjectCounts(&aggregate, counts)
 
 		if name, ok := tres.GetActivePhaseName(); ok && name == pres.GetName() {
