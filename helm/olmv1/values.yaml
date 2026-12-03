@@ -10,6 +10,9 @@ options:
       image: quay.io/operator-framework/object-controller:devel
       replicas: 1
       extraArguments: []
+      podAnnotations: {}
+    service:
+      annotations: {}
     podDisruptionBudget:
       enabled: true
       minAvailable: 1
@@ -19,6 +22,9 @@ options:
       image: quay.io/operator-framework/operator-controller:devel
       replicas: 1
       extraArguments: []
+      podAnnotations: {}
+    service:
+      annotations: {}
     features:
       enabled:
         - WebhookProviderCertManager
@@ -37,6 +43,11 @@ options:
       image: quay.io/operator-framework/catalogd:devel
       replicas: 1
       extraArguments: []
+      podAnnotations: {}
+    service:
+      annotations: {}
+    webhook:
+      annotations: {}
     features:
       enabled: []
       disabled:
@@ -62,6 +73,10 @@ options:
 namespaces:
   olmv1:
     name: olmv1-system
+    annotations: {}
+    labels: {}
+    # Kubernetes Pod Security Admission profile (privileged, baseline, or restricted).
+    podSecurityProfile: restricted
   certManager:
     name: cert-manager
 # Common deployment values for all controllers

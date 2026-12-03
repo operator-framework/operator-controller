@@ -5,12 +5,11 @@ kind: Namespace
 metadata:
   annotations:
     {{- include "olmv1.annotations" . | nindent 4 }}
-    {{- if .Values.options.openshift.enabled }}
-    openshift.io/node-selector: ""
-    workload.openshift.io/allowed: management
+    {{- with omit (.Values.namespaces.olmv1.annotations | default dict) "olm.operatorframework.io/feature-set" }}
+    {{- toYaml . | nindent 4 }}
     {{- end }}
   labels:
-    {{- $psProfile := ternary "privileged" "restricted" .Values.options.openshift.enabled }}
+    {{- $psProfile := .Values.namespaces.olmv1.podSecurityProfile | default "restricted" }}
     app.kubernetes.io/name: {{ include "olmv1.label.name" . }}
     pod-security.kubernetes.io/audit: {{ $psProfile }}
     pod-security.kubernetes.io/audit-version: latest
@@ -19,8 +18,12 @@ metadata:
     pod-security.kubernetes.io/warn: {{ $psProfile }}
     pod-security.kubernetes.io/warn-version: latest
     {{- include "olmv1.labels" . | nindent 4 }}
-    {{- if .Values.options.openshift.enabled }}
-    openshift.io/cluster-monitoring: "true"
+    {{- with omit (.Values.namespaces.olmv1.labels | default dict)
+        "app.kubernetes.io/name" "app.kubernetes.io/part-of"
+        "pod-security.kubernetes.io/audit" "pod-security.kubernetes.io/audit-version"
+        "pod-security.kubernetes.io/enforce" "pod-security.kubernetes.io/enforce-version"
+        "pod-security.kubernetes.io/warn" "pod-security.kubernetes.io/warn-version" }}
+    {{- toYaml . | nindent 4 }}
     {{- end }}
   name: {{ .Values.namespaces.olmv1.name }}
 {{- end -}}

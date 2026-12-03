@@ -25,9 +25,8 @@ spec:
       annotations:
         kubectl.kubernetes.io/default-container: manager
         {{- include "olmv1.annotations" . | nindent 8 }}
-        {{- if .Values.options.openshift.enabled }}
-        target.workload.openshift.io/management: '{"effect": "PreferredDuringScheduling"}'
-        openshift.io/required-scc: privileged
+        {{- with omit (.Values.options.operatorController.deployment.podAnnotations | default dict) "kubectl.kubernetes.io/default-container" "olm.operatorframework.io/feature-set" }}
+        {{- toYaml . | nindent 8 }}
         {{- end }}
       labels:
         app.kubernetes.io/name: operator-controller

@@ -25,7 +25,6 @@ func TestObjectControllerManifests(t *testing.T) {
 		wantObjectController   bool
 		wantOperatorController bool
 		wantCatalogd           bool
-		wantOpenShift          bool
 		wantErr                string
 	}{
 		{name: "standard", values: `{}`, wantOperatorController: true, wantCatalogd: true},
@@ -39,10 +38,10 @@ func TestObjectControllerManifests(t *testing.T) {
 		{name: "standalone with inactive conflicting Boxcutter gate", values: `options: {featureSet: experimental, objectController: {enabled: true}, operatorController: {enabled: false, features: {enabled: [BoxcutterRuntime], disabled: [BoxcutterRuntime]}}, catalogd: {enabled: false}}`, wantObjectController: true},
 		{name: "standalone with cert-manager", values: `options: {featureSet: experimental, objectController: {enabled: true}, operatorController: {enabled: false}, catalogd: {enabled: false}, certManager: {enabled: true}}`, wantObjectController: true},
 		{name: "explicitly disabled", values: `options: {featureSet: experimental, objectController: {enabled: false}}`, wantOperatorController: true, wantCatalogd: true},
-		{name: "downstream default", values: `options: {openshift: {enabled: true}, catalogd: {enabled: false}}`, wantOperatorController: true, wantOpenShift: true},
-		{name: "downstream experimental with Helm", values: `options: {featureSet: experimental, openshift: {enabled: true}, catalogd: {enabled: false}, operatorController: {features: {enabled: [WebhookProviderOpenshiftServiceCA], disabled: [BoxcutterRuntime]}}}`, wantOperatorController: true, wantOpenShift: true},
-		{name: "downstream experimental with Boxcutter", values: `options: {featureSet: experimental, openshift: {enabled: true}, catalogd: {enabled: false}, operatorController: {features: {enabled: [BoxcutterRuntime], disabled: []}}}`, wantObjectController: true, wantOperatorController: true, wantOpenShift: true},
-		{name: "downstream standalone", values: `options: {featureSet: experimental, openshift: {enabled: true}, objectController: {enabled: true}, operatorController: {enabled: false}, catalogd: {enabled: false}}`, wantObjectController: true, wantOpenShift: true},
+		{name: "downstream default", values: `options: {openshift: {enabled: true}, catalogd: {enabled: false}}`, wantOperatorController: true},
+		{name: "downstream experimental with Helm", values: `options: {featureSet: experimental, openshift: {enabled: true}, catalogd: {enabled: false}, operatorController: {features: {enabled: [WebhookProviderOpenshiftServiceCA], disabled: [BoxcutterRuntime]}}}`, wantOperatorController: true},
+		{name: "downstream experimental with Boxcutter", values: `options: {featureSet: experimental, openshift: {enabled: true}, catalogd: {enabled: false}, operatorController: {features: {enabled: [BoxcutterRuntime], disabled: []}}}`, wantObjectController: true, wantOperatorController: true},
+		{name: "downstream standalone", values: `options: {featureSet: experimental, openshift: {enabled: true}, objectController: {enabled: true}, operatorController: {enabled: false}, catalogd: {enabled: false}}`, wantObjectController: true},
 		{name: "catalogd only", values: `options: {featureSet: experimental, operatorController: {enabled: false, features: {enabled: [BoxcutterRuntime]}}}`, wantCatalogd: true},
 		{name: "standard cannot enable experimental API", values: `options: {objectController: {enabled: true}}`, wantErr: "objectController requires options.featureSet=experimental"},
 	} {
@@ -91,9 +90,89 @@ func TestObjectControllerManifests(t *testing.T) {
 				sa, _, err := unstructured.NestedString(deployment.Object, "spec", "template", "spec", "serviceAccountName")
 				require.NoError(t, err)
 				require.Equal(t, "object-controller-controller-manager", sa)
-				if tc.wantOpenShift {
-					require.Equal(t, "object-controller-cert", objects["Service/object-controller-service"].GetAnnotations()["service.beta.openshift.io/serving-cert-secret-name"])
-				}
+			}
+		})
+	}
+}
+
+func TestConfigurableMetadata(t *testing.T) {
+	rendered, err := renderChart(t, `options:
+  featureSet: experimental
+  certManager:
+    enabled: true
+  catalogd:
+    deployment:
+      podAnnotations:
+        example.com/pod: catalogd
+    service:
+      annotations:
+        example.com/service: catalogd
+    webhook:
+      annotations:
+        example.com/webhook: "true"
+        cert-manager.io/inject-ca-from-secret: custom-ca
+  objectController:
+    enabled: true
+    deployment:
+      podAnnotations:
+        example.com/pod: object-controller
+    service:
+      annotations:
+        example.com/service: object-controller
+  operatorController:
+    deployment:
+      podAnnotations:
+        example.com/pod: operator-controller
+        kubectl.kubernetes.io/default-container: custom-container
+    service:
+      annotations:
+        example.com/service: operator-controller
+        olm.operatorframework.io/feature-set: custom-feature-set
+namespaces:
+  olmv1:
+    annotations:
+      example.com/namespace: ""
+    labels:
+      example.com/group: "true"
+      pod-security.kubernetes.io/enforce: restricted
+    podSecurityProfile: baseline
+`)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		template string
+		path     []string
+		want     map[string]string
+	}{
+		{"namespace.yml", []string{"metadata", "annotations"}, map[string]string{"example.com/namespace": ""}},
+		{"namespace.yml", []string{"metadata", "labels"}, map[string]string{
+			"example.com/group": "true", "pod-security.kubernetes.io/audit": "baseline",
+			"pod-security.kubernetes.io/enforce": "baseline", "pod-security.kubernetes.io/warn": "baseline",
+		}},
+		{"service-olmv1-system-catalogd-service.yml", []string{"metadata", "annotations"}, map[string]string{"example.com/service": "catalogd"}},
+		{"service-olmv1-system-object-controller-service.yml", []string{"metadata", "annotations"}, map[string]string{"example.com/service": "object-controller"}},
+		{"service-olmv1-system-operator-controller-service.yml", []string{"metadata", "annotations"}, map[string]string{
+			"example.com/service": "operator-controller", "olm.operatorframework.io/feature-set": "experimental",
+		}},
+		{"mutatingwebhookconfiguration-catalogd-mutating-webhook-configuration.yml", []string{"metadata", "annotations"}, map[string]string{
+			"example.com/webhook": "true", "cert-manager.io/inject-ca-from-secret": "cert-manager/olmv1-ca",
+		}},
+		{"deployment-olmv1-system-catalogd-controller-manager.yml", []string{"spec", "template", "metadata", "annotations"}, map[string]string{"example.com/pod": "catalogd"}},
+		{"deployment-olmv1-system-object-controller-controller-manager.yml", []string{"spec", "template", "metadata", "annotations"}, map[string]string{"example.com/pod": "object-controller"}},
+		{"deployment-olmv1-system-operator-controller-controller-manager.yml", []string{"spec", "template", "metadata", "annotations"}, map[string]string{
+			"example.com/pod": "operator-controller", "kubectl.kubernetes.io/default-container": "manager",
+		}},
+	} {
+		t.Run(tc.template+"/"+strings.Join(tc.path, "/"), func(t *testing.T) {
+			var object unstructured.Unstructured
+			decoder := yaml.NewYAMLOrJSONDecoder(strings.NewReader(rendered["olmv1/templates/"+tc.template]), 4096)
+			require.NoError(t, decoder.Decode(&object))
+			metadata, found, err := unstructured.NestedStringMap(object.Object, tc.path...)
+			require.NoError(t, err)
+			require.True(t, found)
+			for key, value := range tc.want {
+				require.Contains(t, metadata, key)
+				require.Equal(t, value, metadata[key], key)
 			}
 		})
 	}
