@@ -256,19 +256,6 @@ func updateObservedPhaseStatus(objSet *ocv1.ClusterObjectSet, observedPhase ocv1
 	objSet.Status.ObservedPhases = append(objSet.Status.ObservedPhases, observedPhase)
 }
 
-// HasSupersededObject reports whether any object in the phase has been adopted
-// by a newer sibling revision (machinery.ActionProgressed). boxcutter only emits
-// ActionProgressed for a newer sibling (a foreign owner is a collision), so no
-// revision comparison is needed here.
-func HasSupersededObject(pres machinery.PhaseResult) bool {
-	for _, ores := range pres.GetObjects() {
-		if ores.Action() == machinery.ActionProgressed {
-			return true
-		}
-	}
-	return false
-}
-
 // progressionProbePasses reports whether obj's progression probe result is True.
 // An object without a progression probe result has no probe to fail.
 func progressionProbePasses(obj machinery.ObjectResult) bool {
