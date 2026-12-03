@@ -179,11 +179,19 @@ func (c *ClusterObjectSetReconciler) reconcile(ctx context.Context, cos *ocv1.Cl
 			markAsNotReady(cos, ocv1.ClusterObjectSetReasonInvalidSpecification, fmt.Sprintf("The object set spec is invalid: %v.", err))
 			return ctrl.Result{}, nil
 		}
+		if _, ok := errors.AsType[*missingReferencedSecretError](err); ok {
+			// The referenced Secret does not exist. Secrets are not watched and the ref is
+			// immutable, so keep retrying so the revision can recover once it is created.
+			l.Error(err, "referenced Secret not found, marking revision not ready")
+			markAsNotReady(cos, ocv1.ClusterObjectSetReasonPreconditionsNotMet, fmt.Sprintf("Referenced Secret is missing: %v. Create the Secret.", err))
+			return ctrl.Result{RequeueAfter: validationRetryInterval}, nil
+		}
 		// Invariant: the error sites in buildBoxcutterPhases classify every deterministic
-		// (spec/content) failure as a *configValidationError or *referencedContentError,
-		// handled above. Anything reaching here is therefore a transient infrastructure
-		// error (e.g. listing sibling revisions or reading a referenced Secret failed), so
-		// leave Ready unchanged and return the error for a rate-limited backoff requeue.
+		// (spec/content) failure as a *configValidationError, *referencedContentError, or
+		// *missingReferencedSecretError, handled above. Anything reaching here is therefore
+		// a transient infrastructure error (e.g. listing sibling revisions or reading a
+		// referenced Secret failed), so leave Ready unchanged and return the error for a
+		// rate-limited backoff requeue.
 		// New deterministic failure modes added to buildBoxcutterPhases must be wrapped in
 		// one of those typed errors so they are reported rather than retried forever.
 		return ctrl.Result{}, fmt.Errorf("converting to boxcutter revision: %v", err)
@@ -536,6 +544,13 @@ type configValidationError struct{ error }
 // so the revision can recover without a controller restart.
 type referencedContentError struct{ error }
 
+// missingReferencedSecretError marks a referenced Secret that does not exist. Referenced
+// Secrets are read uncached, so NotFound is authoritative. They are not watched and the
+// ref is immutable, so the failure can only clear when the Secret is created. The reconciler
+// reports it as Ready=False/PreconditionsNotMet but keeps retrying periodically so the
+// revision can recover without a controller restart.
+type missingReferencedSecretError struct{ error }
+
 func (c *ClusterObjectSetReconciler) buildBoxcutterPhases(ctx context.Context, cos *ocv1.ClusterObjectSet) ([]boxcutter.Phase, []ocv1.ObservedPhase, []boxcutter.RevisionReconcileOption, error) {
 	siblings, err := c.listSiblingRevisions(ctx, cos)
 	if err != nil {
@@ -563,6 +578,12 @@ func (c *ClusterObjectSetReconciler) buildBoxcutterPhases(ctx context.Context, c
 	observedPhases := make([]ocv1.ObservedPhase, 0, len(cos.Spec.Phases))
 	for _, specPhase := range cos.Spec.Phases {
 		objs := make([]client.Object, 0, len(specPhase.Objects))
+		phaseStatus := ocv1.ObservedPhase{
+			Name:               specPhase.Name,
+			Status:             ocv1.PhaseStatusUnknown,
+			LastTransitionTime: metav1.NewTime(c.Clock.Now()),
+			Message:            "phase has not been evaluated",
+		}
 		for _, specObj := range specPhase.Objects {
 			var obj *unstructured.Unstructured
 			switch specObj.Type {
@@ -586,14 +607,10 @@ func (c *ClusterObjectSetReconciler) buildBoxcutterPhases(ctx context.Context, c
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("computing phase digest: %w", err)
 		}
+		phaseStatus.Digest = digest
+
 		// Make sure we set all the required fields
-		observedPhases = append(observedPhases, ocv1.ObservedPhase{
-			Name:               specPhase.Name,
-			Digest:             digest,
-			Status:             ocv1.PhaseStatusUnknown,
-			LastTransitionTime: metav1.NewTime(c.Clock.Now()),
-			Message:            "phase has not been evaluated",
-		})
+		observedPhases = append(observedPhases, phaseStatus)
 
 		// Managed objects are labeled app.kubernetes.io/managed-by by the boxcutter
 		// revision engine; the controller does not add owner labels of its own.
@@ -616,6 +633,9 @@ func (c *ClusterObjectSetReconciler) resolveSecretRef(ctx context.Context, ref o
 	secret := &corev1.Secret{}
 	key := client.ObjectKey{Name: ref.Name, Namespace: ref.Namespace}
 	if err := c.Client.Get(ctx, key, secret); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, &missingReferencedSecretError{fmt.Errorf("getting Secret %s/%s: %w", ref.Namespace, ref.Name, err)}
+		}
 		return nil, fmt.Errorf("getting Secret %s/%s: %w", ref.Namespace, ref.Name, err)
 	}
 
@@ -849,8 +869,8 @@ func (c *ClusterObjectSetReconciler) verifyReferencedSecretsImmutable(ctx contex
 		key := client.ObjectKey{Name: ref.name, Namespace: ref.namespace}
 		if err := c.Client.Get(ctx, key, secret); err != nil {
 			if apierrors.IsNotFound(err) {
-				// Secret not yet available — skip verification.
-				// resolveSecretRef will handle the not-found with a retryable error.
+				// Secret not yet available — skip verification. resolveSecretRef reports
+				// it as a *missingReferencedSecretError (Ready=False/PreconditionsNotMet).
 				continue
 			}
 			// Remember the first read error but keep checking the remaining refs: a

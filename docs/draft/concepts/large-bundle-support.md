@@ -454,10 +454,13 @@ Under normal operation, referenced Secrets are guaranteed to exist before the
 COS is created (see [Crash-safe creation sequence](#crash-safe-creation-sequence)).
 The reconciler distinguishes two failure modes:
 
-- A referenced **Secret that does not exist yet** — for example, informer cache lag
-  after creation, or a partially completed creation sequence — is treated as a
-  transient error. The ClusterObjectSet leaves its `Ready` condition unchanged and the
-  controller returns the error so it retries with backoff.
+- A referenced **Secret that does not exist** — for example, a partially completed
+  creation sequence, or a Secret deleted out from under the revision — is an unmet
+  precondition. Referenced Secrets are read without a cache, so a NotFound is
+  authoritative. The ClusterObjectSet reports `Ready=False, Reason=PreconditionsNotMet`
+  and the reconciler retries periodically so the revision recovers automatically once
+  the Secret is created. Other Secret read errors are transient: `Ready` is left
+  unchanged and the controller retries with backoff.
 - **Invalid referenced content** — a missing key, a malformed manifest, or content
   that has changed since first rollout — is an unmet precondition. The ClusterObjectSet
   reports `Ready=False, Reason=PreconditionsNotMet`. Because referenced Secrets are not
