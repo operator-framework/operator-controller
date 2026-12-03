@@ -56,9 +56,14 @@ func Run(featureDir string, suiteInitializer func(*godog.TestSuiteContext), scen
 	path := os.Getenv("E2E_SUMMARY_OUTPUT")
 	if path == "" {
 		fmt.Println("Note: E2E_SUMMARY_OUTPUT is unset; skipping summary generation")
-	} else if err := summary.PrintSummary(path); err != nil {
-		// Alert but do not fail the run if alerts are found.
-		fmt.Printf("%v", err)
+		return 0
+	}
+	if err := summary.PrintSummary(path); err != nil {
+		// Only critical alerts (e.g. reconciler panics) return an error here;
+		// performance alerts over a threshold are informational and do not fail
+		// the run.
+		fmt.Printf("%v\n", err)
+		return 1
 	}
 	return 0
 }

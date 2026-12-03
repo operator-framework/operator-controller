@@ -1,29 +1,81 @@
+{{- /*
+  E2E test summary rendered to the GitHub step summary.
 
-{{- /* ------------ Performance Statistics Template ------------ */ -}}
-{{define "performanceStatistics" -}}
-{{ range $index, $pod := .Pods }}
-### {{$pod}}
-#### Memory Usage
-{{$.PerformanceQuery "Memory Usage" $pod `container_memory_working_set_bytes{pod=~"%s.*",container="manager"}[5m]` "MB" .000001}}
+  The template is pure presentation: every value below is pre-resolved by the
+  collector in summary.go. Sub-templates are defined inline to keep the whole
+  report in one file.
+*/ -}}
+{{- define "alertsTable" -}}
+| Alert | Active At | Description |
+| --- | --- | --- |
+{{ range . -}}
+| `{{ .Name }}` | {{ .ActiveAt.Format "2006-01-02 15:04:05 MST" }} | {{ .Description }} |
+{{ end -}}
+{{- end -}}
 
-#### Memory Growth Rate
-{{$.PerformanceQuery "Memory Growth Rate" $pod `deriv(sum(container_memory_working_set_bytes{pod=~"%s.*",container="manager"})[5m:])[5m:]` "KB/s" .001}}
+{{- define "chart" -}}
+#### {{ .Title }}
 
-#### CPU Usage
-{{$.PerformanceQuery "CPU Usage" $pod `rate(container_cpu_usage_seconds_total{pod=~"%s.*",container="manager"}[5m])[5m:]` "mCPU" 1000}}
+```mermaid
+---
+config:
+  xyChart:
+    showDataLabel: true
+    xAxis:
+      showLabel: false
+---
+xychart-beta
+title "{{ .Title }} ({{ .YLabel }})"
+y-axis "{{ .YLabel }}" {{ printf "%f" .YMin }} --> {{ printf "%f" .YMax }}
+x-axis "time (start of test to end)"
+line {{ .Data }}
+```
+{{ end -}}
 
-#### API Queries Total
-{{$.PerformanceQuery "API Queries Total" $pod `sum(rest_client_requests_total{job=~"%s.*"})[5m:]` "# queries" 1}}
+{{- define "component" -}}
+### {{ .Name }}
 
-#### API Query Rate
-{{$.PerformanceQuery "API Queries/sec" $pod `sum(rate(rest_client_requests_total{job=~"%s.*"}[5m]))[5m:]` "per sec" 1}}
+| Metric | Peak | Latest |
+| --- | ---: | ---: |
+{{ range .Charts -}}
+| {{ .Title }} | {{ num .Peak }} {{ .YLabel }} | {{ num .Latest }} {{ .YLabel }} |
+{{ end }}
+<details>
+<summary>📈 Charts</summary>
 
-{{end}}
-{{- end}}
+{{ range .Charts }}{{ template "chart" . }}{{ end -}}
+</details>
+{{ end -}}
 
-{{- /* ----------------- E2E Summary Markdown ------------------ */ -}}
-# E2E Summary
-## Alerts
-{{.Alerts}}
-## Performance
-{{ template "performanceStatistics" . -}}
+{{- /* ---------------------------- Report --------------------------------- */ -}}
+# 🧪 E2E Test Summary
+
+## 🚨 Alerts
+
+{{ if .CriticalAlerts -}}
+⛔ **{{ len .CriticalAlerts }} critical alert(s) firing — this fails the run.**
+
+{{ template "alertsTable" .CriticalAlerts }}
+{{ end -}}
+{{- if .WarningAlerts }}
+⚠️ **{{ len .WarningAlerts }} performance alert(s) over threshold** (informational).
+
+{{ template "alertsTable" .WarningAlerts }}
+{{ end -}}
+{{- if .NoAlerts }}
+✅ No alerts firing.
+{{ end }}
+{{- if .PendingAlerts }}
+<details>
+<summary>⚠️ {{ len .PendingAlerts }} alert(s) pending</summary>
+
+{{ template "alertsTable" .PendingAlerts }}
+</details>
+{{ end }}
+## 📊 Performance
+{{ if .Components }}
+{{ range .Components }}{{ template "component" . }}
+{{ end -}}
+{{ else }}
+_No performance metrics were collected._
+{{ end -}}

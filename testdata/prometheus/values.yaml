@@ -103,6 +103,33 @@ prometheus:
               key: tls.key
               name: CATALOGD_CERT_PLACEHOLDER
             serverName: catalogd-service.olmv1-system.svc
+    # object-controller only exists in experimental installs; this monitor
+    # selects nothing in a standard install, and the e2e summary omits any
+    # component with no scraped metrics.
+    - name: object-controller-controller-manager-metrics-monitor
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: object-controller
+      endpoints:
+        - bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+          interval: 10s
+          path: /metrics
+          port: metrics
+          scheme: https
+          tlsConfig:
+            ca:
+              secret:
+                key: ca.crt
+                name: object-controller-cert
+            cert:
+              secret:
+                key: tls.crt
+                name: object-controller-cert
+            insecureSkipVerify: false
+            keySecret:
+              key: tls.key
+              name: object-controller-cert
+            serverName: object-controller-service.olmv1-system.svc
 kubelet:
   enabled: true
   namespace: kube-system
@@ -118,7 +145,7 @@ kubelet:
     cAdvisorRelabelings: []
     cAdvisorMetricRelabelings:
       - sourceLabels: [pod, container]
-        regex: "(operator-controller|catalogd).*;manager"
+        regex: "(operator-controller|catalogd|object-controller).*;manager"
         action: keep
 additionalPrometheusRulesMap:
   controller-panic-alerts:
@@ -128,10 +155,15 @@ additionalPrometheusRulesMap:
           - alert: reconciler-panic
             annotations:
               description: "controller of pod {{ $labels.pod }} experienced panic(s); count={{ $value }}"
+            labels:
+              # critical alerts fail the e2e run (see test/internal/summary).
+              severity: critical
             expr: controller_runtime_reconcile_panics_total{} > 0
           - alert: webhook-panic
             annotations:
               description: "controller webhook of pod {{ $labels.pod }} experienced panic(s); count={{ $value }}"
+            labels:
+              severity: critical
             expr: controller_runtime_webhook_panics_total{} > 0
   controller-resource-alerts:
     groups:
@@ -140,52 +172,129 @@ additionalPrometheusRulesMap:
           - alert: oom-events
             annotations:
               description: "container {{ $labels.container }} of pod {{ $labels.pod }} experienced OOM event(s); count={{ $value }}"
+            labels:
+              # an OOM kill is a real failure, not just a stat over a threshold.
+              severity: critical
             expr: container_oom_events_total > 0
           - alert: operator-controller-memory-growth
             annotations:
               description: 'operator-controller pod memory usage growing at a high rate for 5 minutes: {{ $value | humanize }}B/sec'
             expr: deriv(sum(container_memory_working_set_bytes{pod=~"operator-controller.*",container="manager"})[5m:]) > 100000
+            labels:
+              # performance threshold alerts are informational; they appear in
+              # the e2e summary but do not fail the run.
+              severity: warning
             for: 5m
             keep_firing_for: 1d
           - alert: catalogd-memory-growth
             annotations:
               description: 'catalogd pod memory usage growing at a high rate for 5 minutes: {{ $value | humanize }}B/sec'
             expr: deriv(sum(container_memory_working_set_bytes{pod=~"catalogd.*",container="manager"})[5m:]) > 100000
+            labels:
+              # performance threshold alerts are informational; they appear in
+              # the e2e summary but do not fail the run.
+              severity: warning
             for: 5m
             keep_firing_for: 1d
           - alert: operator-controller-memory-usage
             annotations:
               description: 'operator-controller pod using high memory resources for the last 5 minutes: {{ $value | humanize }}B'
             expr: sum(container_memory_working_set_bytes{pod=~"operator-controller.*",container="manager"}) > 100000000
+            labels:
+              # performance threshold alerts are informational; they appear in
+              # the e2e summary but do not fail the run.
+              severity: warning
             for: 5m
             keep_firing_for: 1d
           - alert: catalogd-memory-usage
             annotations:
               description: 'catalogd pod using high memory resources for the last 5 minutes: {{ $value | humanize }}B'
             expr: sum(container_memory_working_set_bytes{pod=~"catalogd.*",container="manager"}) > 75000000
+            labels:
+              # performance threshold alerts are informational; they appear in
+              # the e2e summary but do not fail the run.
+              severity: warning
             for: 5m
             keep_firing_for: 1d
           - alert: operator-controller-cpu-usage
             annotations:
               description: 'operator-controller using high cpu resource for 5 minutes: {{ $value | printf "%.2f" }}%'
             expr: rate(container_cpu_usage_seconds_total{pod=~"operator-controller.*",container="manager"}[5m]) * 100 > 20
+            labels:
+              # performance threshold alerts are informational; they appear in
+              # the e2e summary but do not fail the run.
+              severity: warning
             for: 5m
             keep_firing_for: 1d
           - alert: catalogd-cpu-usage
             annotations:
               description: 'catalogd using high cpu resources for 5 minutes: {{ $value | printf "%.2f" }}%'
             expr: rate(container_cpu_usage_seconds_total{pod=~"catalogd.*",container="manager"}[5m]) * 100 > 20
+            labels:
+              # performance threshold alerts are informational; they appear in
+              # the e2e summary but do not fail the run.
+              severity: warning
             for: 5m
             keep_firing_for: 1d
           - alert: operator-controller-api-call-rate
             annotations:
               description: 'operator-controller making excessive API calls for 5 minutes: {{ $value | printf "%.2f" }}/sec'
             expr: sum(rate(rest_client_requests_total{job=~"operator-controller-service"}[5m])) > 10
+            labels:
+              # performance threshold alerts are informational; they appear in
+              # the e2e summary but do not fail the run.
+              severity: warning
             for: 5m
             keep_firing_for: 1d
           - alert: catalogd-api-call-rate
             annotations:
               description: 'catalogd making excessive API calls for 5 minutes: {{ $value | printf "%.2f" }}/sec'
             expr: sum(rate(rest_client_requests_total{job=~"catalogd-service"}[5m])) > 5
+            labels:
+              # performance threshold alerts are informational; they appear in
+              # the e2e summary but do not fail the run.
+              severity: warning
+            for: 5m
+            keep_firing_for: 1d
+          # object-controller only runs in experimental installs; these rules
+          # never fire in a standard install because the series are absent.
+          - alert: object-controller-memory-growth
+            annotations:
+              description: 'object-controller pod memory usage growing at a high rate for 5 minutes: {{ $value | humanize }}B/sec'
+            expr: deriv(sum(container_memory_working_set_bytes{pod=~"object-controller.*",container="manager"})[5m:]) > 100000
+            labels:
+              # performance threshold alerts are informational; they appear in
+              # the e2e summary but do not fail the run.
+              severity: warning
+            for: 5m
+            keep_firing_for: 1d
+          - alert: object-controller-memory-usage
+            annotations:
+              description: 'object-controller pod using high memory resources for the last 5 minutes: {{ $value | humanize }}B'
+            expr: sum(container_memory_working_set_bytes{pod=~"object-controller.*",container="manager"}) > 100000000
+            labels:
+              # performance threshold alerts are informational; they appear in
+              # the e2e summary but do not fail the run.
+              severity: warning
+            for: 5m
+            keep_firing_for: 1d
+          - alert: object-controller-cpu-usage
+            annotations:
+              description: 'object-controller using high cpu resource for 5 minutes: {{ $value | printf "%.2f" }}%'
+            expr: rate(container_cpu_usage_seconds_total{pod=~"object-controller.*",container="manager"}[5m]) * 100 > 20
+            labels:
+              # performance threshold alerts are informational; they appear in
+              # the e2e summary but do not fail the run.
+              severity: warning
+            for: 5m
+            keep_firing_for: 1d
+          - alert: object-controller-api-call-rate
+            annotations:
+              description: 'object-controller making excessive API calls for 5 minutes: {{ $value | printf "%.2f" }}/sec'
+            expr: sum(rate(rest_client_requests_total{job=~"object-controller-service"}[5m])) > 10
+            labels:
+              # performance threshold alerts are informational; they appear in
+              # the e2e summary but do not fail the run.
+              severity: warning
             for: 5m
             keep_firing_for: 1d
