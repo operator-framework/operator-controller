@@ -138,8 +138,10 @@ func newClientAndReconciler(t *testing.T, opts ...reconcilerOption) (client.Clie
 		controllers.RetrieveRevisionStates(d.RevisionStatesGetter),
 	}
 	if r := d.Resolver; r != nil {
-		reconciler.Resolvers = controllers.Resolvers{
-			ocv1.SourceTypeCatalog: &controllers.CatalogSource{Resolver: r, Client: cl},
+		reconciler.Resolvers = controllers.BundleSources{
+			ocv1.SourceTypeCatalog: func(ext *ocv1.ClusterExtension) (controllers.BundleSource, error) {
+				return controllers.NewCatalogSource(ext.Spec.Source.Catalog, r, cl)
+			},
 		}
 		reconciler.ReconcileSteps = append(reconciler.ReconcileSteps, controllers.ResolveBundle(reconciler.Resolvers))
 	}

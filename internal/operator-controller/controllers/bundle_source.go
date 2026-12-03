@@ -19,32 +19,28 @@ package controllers
 import (
 	"context"
 	"fmt"
-	"reflect"
+
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	ocv1 "github.com/operator-framework/operator-controller/api/v1"
 )
 
-// Resolver is the mandatory behavior of an object that can resolve a bundle
-// from a source. The shared reconciliation steps own engagement policy:
-// ValidateSource runs before rollout continuation and resolution, Resolve is
-// called only at steady state with no rollout in progress,
-// RecoverFromResolutionError is invoked only when Resolve fails, and
-// CanMaintainWithoutContent is consulted only when bundle content cannot be
-// pulled. Implementations must not hide preconditions or fallbacks inside
-// Resolve.
+// BundleSource is the mandatory behavior of an object that can resolve a
+// bundle from a source. A BundleSource is constructed once per reconcile
+// from the extension's spec.source payload (see BundleSources);
+// construction validates the payload, so its methods may rely on it for
+// the rest of the reconcile.
 //
-// Deprecation evidence is deliberately not part of this contract: sources
-// that can provide it implement the optional deprecation interfaces in the
-// resolve package (see resolve.PackageDeprecationSource), and consumers use
-// type assertions against those interfaces to collect evidence on every
-// reconcile. A source without deprecation data is reported exactly like a
-// source whose evaluation found no deprecations.
-type Resolver interface {
-	// ValidateSource verifies the extension's source payload is complete
-	// enough to reconcile. It runs before rollout continuation and
-	// resolution, so malformed payloads fail closed without backend calls.
-	ValidateSource(ext *ocv1.ClusterExtension) error
-
+// The shared reconciliation steps own engagement policy: Resolve is called
+// only at steady state with no rollout in progress, RecoverFromResolutionError
+// is invoked only when Resolve fails, and CanMaintainWithoutContent is
+// consulted only when bundle content cannot be pulled. Implementations must
+// not hide preconditions or fallbacks inside Resolve.
+//
+// Deprecation evidence and bundle source event routing are deliberately not
+// part of this contract: see resolve.DeprecationSource and
+// BundleSourceChangePolicy.
+type BundleSource interface {
 	// Resolve selects the bundle to install or upgrade to. It is called only
 	// at steady state, with no rollout in progress.
 	Resolve(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*RevisionMetadata, error)
@@ -58,20 +54,34 @@ type Resolver interface {
 	// CanMaintainWithoutContent authorizes maintaining the current
 	// installation when bundle content cannot be pulled.
 	CanMaintainWithoutContent(ext *ocv1.ClusterExtension, revisions *RevisionStates, resolved *RevisionMetadata) bool
-
-	// ReconcileOnCatalogChange reports whether a ClusterCatalog event should
-	// enqueue reconciles for extensions served by this source.
-	ReconcileOnCatalogChange(ext *ocv1.ClusterExtension, catalog *ocv1.ClusterCatalog) bool
 }
 
-// Resolvers selects a source policy using spec.source.sourceType.
-type Resolvers map[string]Resolver
+// BundleSourceChangePolicy is an optional capability for sources whose
+// bundles are served by cluster objects, such as ClusterCatalogs. Sources
+// that do not implement it are never enqueued on bundle source changes.
+type BundleSourceChangePolicy interface {
+	// ReconcileOnBundleSourceChange reports whether a bundle source object
+	// change should enqueue a reconcile for the extension.
+	ReconcileOnBundleSourceChange(ext *ocv1.ClusterExtension, bundleSource client.Object) bool
+}
 
-// For returns the configured policy or an error before any source is invoked.
-func (sources Resolvers) For(ext *ocv1.ClusterExtension) (Resolver, error) {
-	source := sources[ext.Spec.Source.SourceType]
-	if source == nil || nilResolver(source) {
-		return nil, fmt.Errorf("unsupported sourceType %q: bundle source is not configured", ext.Spec.Source.SourceType)
+// BundleSources maps spec.source.sourceType to a bundle source constructor.
+type BundleSources map[string]func(ext *ocv1.ClusterExtension) (BundleSource, error)
+
+// For constructs the bundle source for ext's sourceType, or returns an
+// error before any source is invoked: no constructor is registered, the
+// constructor fails, or the constructor returns nil.
+func (sources BundleSources) For(ext *ocv1.ClusterExtension) (BundleSource, error) {
+	build := sources[ext.Spec.Source.SourceType]
+	if build == nil {
+		return nil, fmt.Errorf("unsupported sourceType %q: no bundle source is registered", ext.Spec.Source.SourceType)
+	}
+	source, err := build(ext)
+	if err != nil {
+		return nil, err
+	}
+	if source == nil {
+		return nil, fmt.Errorf("sourceType %q: bundle source constructor returned nil", ext.Spec.Source.SourceType)
 	}
 	return source, nil
 }
@@ -81,15 +91,4 @@ func (sources Resolvers) For(ext *ocv1.ClusterExtension) (Resolver, error) {
 // maintains the existing installation.
 func maintainInstalled(revisions *RevisionStates) *RevisionMetadata {
 	return revisions.Installed
-}
-
-// Interfaces can contain typed nil implementations; reject these at lookup too.
-func nilResolver(source Resolver) bool {
-	v := reflect.ValueOf(source)
-	switch v.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		return v.IsNil()
-	default:
-		return false
-	}
 }

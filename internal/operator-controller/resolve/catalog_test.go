@@ -61,7 +61,7 @@ func TestErrorGettingPackage(t *testing.T) {
 	_, _, err := r.Resolve(context.Background(), ce, nil)
 	require.EqualError(t, err, fmt.Sprintf(`error getting package %q from catalog "b": fake error`, pkgName))
 	assert.Equal(t, []string{"a", "b"}, consulted)
-	_, deprecationErr := r.GetPackageDeprecation(context.Background(), ce)
+	_, deprecationErr := r.GetDeprecations(context.Background(), ce)
 	require.ErrorContains(t, deprecationErr, `error getting package`)
 }
 
@@ -103,7 +103,7 @@ func TestPackageExists(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, genBundle(pkgName, "3.0.0"), *gotBundle)
 	assert.Equal(t, declcfg.VersionRelease{Version: bsemver.MustParse("3.0.0")}, *gotVersion)
-	gotDeprecation, deprecationErr := r.GetPackageDeprecation(context.Background(), ce)
+	gotDeprecation, deprecationErr := r.GetDeprecations(context.Background(), ce)
 	require.NoError(t, deprecationErr)
 	assert.Equal(t, ptr.To(packageDeprecation(pkgName)), gotDeprecation)
 }
@@ -138,7 +138,7 @@ func TestValidationFailed(t *testing.T) {
 	_, _, err := r.Resolve(context.Background(), ce, nil)
 	require.ErrorContains(t, err, `from catalog "c": validating bundle`)
 	assert.Equal(t, []string{"c"}, consulted)
-	deprecation, deprecationErr := r.GetPackageDeprecation(context.Background(), ce)
+	deprecation, deprecationErr := r.GetDeprecations(context.Background(), ce)
 	require.NoError(t, deprecationErr)
 	assert.Equal(t, ptr.To(packageDeprecation(pkgName)), deprecation)
 }
@@ -160,7 +160,7 @@ func TestVersionDoesNotExist(t *testing.T) {
 	ce := buildFooClusterExtension(pkgName, []string{}, "4.0.0", ocv1.UpgradeConstraintPolicyCatalogProvided)
 	_, _, err := r.Resolve(context.Background(), ce, nil)
 	require.EqualError(t, err, fmt.Sprintf(`resolving package %q from catalog "c": no bundles found for package %q matching version "4.0.0"`, pkgName, pkgName))
-	deprecation, deprecationErr := r.GetPackageDeprecation(context.Background(), ce)
+	deprecation, deprecationErr := r.GetDeprecations(context.Background(), ce)
 	require.NoError(t, deprecationErr)
 	assert.Equal(t, ptr.To(packageDeprecation(pkgName)), deprecation)
 }
@@ -184,7 +184,7 @@ func TestVersionExists(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, genBundle(pkgName, "1.0.2"), *gotBundle)
 	assert.Equal(t, declcfg.VersionRelease{Version: bsemver.MustParse("1.0.2")}, *gotVersion)
-	gotDeprecation, deprecationErr := r.GetPackageDeprecation(context.Background(), ce)
+	gotDeprecation, deprecationErr := r.GetDeprecations(context.Background(), ce)
 	require.NoError(t, deprecationErr)
 	assert.Equal(t, ptr.To(packageDeprecation(pkgName)), gotDeprecation)
 }
@@ -227,7 +227,7 @@ func TestChannelExists(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, genBundle(pkgName, "1.0.2"), *gotBundle)
 	assert.Equal(t, declcfg.VersionRelease{Version: bsemver.MustParse("1.0.2")}, *gotVersion)
-	gotDeprecation, deprecationErr := r.GetPackageDeprecation(context.Background(), ce)
+	gotDeprecation, deprecationErr := r.GetDeprecations(context.Background(), ce)
 	require.NoError(t, deprecationErr)
 	assert.Equal(t, ptr.To(packageDeprecation(pkgName)), gotDeprecation)
 }
@@ -289,7 +289,7 @@ func TestChannelAndVersionExist(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, genBundle(pkgName, "0.1.0"), *gotBundle)
 	assert.Equal(t, declcfg.VersionRelease{Version: bsemver.MustParse("0.1.0")}, *gotVersion)
-	gotDeprecation, deprecationErr := r.GetPackageDeprecation(context.Background(), ce)
+	gotDeprecation, deprecationErr := r.GetDeprecations(context.Background(), ce)
 	require.NoError(t, deprecationErr)
 	assert.Equal(t, ptr.To(packageDeprecation(pkgName)), gotDeprecation)
 }
@@ -313,7 +313,7 @@ func TestPreferNonDeprecated(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, genBundle(pkgName, "0.1.0"), *gotBundle)
 	assert.Equal(t, declcfg.VersionRelease{Version: bsemver.MustParse("0.1.0")}, *gotVersion)
-	gotDeprecation, deprecationErr := r.GetPackageDeprecation(context.Background(), ce)
+	gotDeprecation, deprecationErr := r.GetDeprecations(context.Background(), ce)
 	require.NoError(t, deprecationErr)
 	assert.Equal(t, ptr.To(packageDeprecation(pkgName)), gotDeprecation)
 }
@@ -337,7 +337,7 @@ func TestAcceptDeprecated(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, genBundle(pkgName, "1.0.1"), *gotBundle)
 	assert.Equal(t, declcfg.VersionRelease{Version: bsemver.MustParse("1.0.1")}, *gotVersion)
-	gotDeprecation, deprecationErr := r.GetPackageDeprecation(context.Background(), ce)
+	gotDeprecation, deprecationErr := r.GetDeprecations(context.Background(), ce)
 	require.NoError(t, deprecationErr)
 	assert.Equal(t, ptr.To(packageDeprecation(pkgName)), gotDeprecation)
 }
@@ -422,7 +422,7 @@ func TestPackageVariationsBetweenCatalogs(t *testing.T) {
 		require.ErrorContains(t, err, "in multiple catalogs with the same priority 0: [b c d e f]")
 		assert.Nil(t, gotBundle)
 		assert.Nil(t, gotVersion)
-		_, deprecationErr := r.GetPackageDeprecation(context.Background(), ce)
+		_, deprecationErr := r.GetDeprecations(context.Background(), ce)
 		require.ErrorContains(t, deprecationErr, "in multiple catalogs with the same priority 0")
 	})
 
@@ -434,7 +434,7 @@ func TestPackageVariationsBetweenCatalogs(t *testing.T) {
 		// Bundles within one catalog for a package will be sorted by semver and deprecation and the best is returned
 		assert.Equal(t, genBundle(pkgName, "1.0.5").Name, gotBundle.Name)
 		assert.Equal(t, declcfg.VersionRelease{Version: bsemver.MustParse("1.0.5")}, *gotVersion)
-		gotDeprecation, deprecationErr := r.GetPackageDeprecation(context.Background(), ce)
+		gotDeprecation, deprecationErr := r.GetDeprecations(context.Background(), ce)
 		require.NoError(t, deprecationErr)
 		assert.Equal(t, &declcfg.Deprecation{Schema: declcfg.SchemaDeprecation, Package: pkgName}, gotDeprecation)
 	})
@@ -464,7 +464,7 @@ func TestUpgradeFoundLegacy(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, genBundle(pkgName, "1.0.2"), *gotBundle)
 	assert.Equal(t, declcfg.VersionRelease{Version: bsemver.MustParse("1.0.2")}, *gotVersion)
-	gotDeprecation, deprecationErr := r.GetPackageDeprecation(context.Background(), ce)
+	gotDeprecation, deprecationErr := r.GetDeprecations(context.Background(), ce)
 	require.NoError(t, deprecationErr)
 	assert.Equal(t, ptr.To(packageDeprecation(pkgName)), gotDeprecation)
 }
@@ -518,7 +518,7 @@ func TestDowngradeFound(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, genBundle(pkgName, "0.1.0"), *gotBundle)
 	assert.Equal(t, declcfg.VersionRelease{Version: bsemver.MustParse("0.1.0")}, *gotVersion)
-	gotDeprecation, deprecationErr := r.GetPackageDeprecation(context.Background(), ce)
+	gotDeprecation, deprecationErr := r.GetDeprecations(context.Background(), ce)
 	require.NoError(t, deprecationErr)
 	assert.Equal(t, ptr.To(packageDeprecation(pkgName)), gotDeprecation)
 }
@@ -831,7 +831,7 @@ func TestUnequalPriority(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, declcfg.VersionRelease{Version: bsemver.MustParse("1.0.0")}, *gotVersion)
 	assert.Equal(t, []string{"a"}, consulted)
-	deprecation, deprecationErr := r.GetPackageDeprecation(context.Background(), ce)
+	deprecation, deprecationErr := r.GetDeprecations(context.Background(), ce)
 	require.NoError(t, deprecationErr)
 	assert.Equal(t, &declcfg.Deprecation{Schema: declcfg.SchemaDeprecation, Package: pkgName}, deprecation)
 
@@ -841,7 +841,7 @@ func TestUnequalPriority(t *testing.T) {
 	_, _, err = r.Resolve(context.Background(), ce, nil)
 	require.ErrorContains(t, err, `from catalog "a": no bundles found`)
 	assert.Equal(t, []string{"a"}, consulted)
-	deprecation, deprecationErr = r.GetPackageDeprecation(context.Background(), ce)
+	deprecation, deprecationErr = r.GetDeprecations(context.Background(), ce)
 	require.NoError(t, deprecationErr)
 	assert.Equal(t, &declcfg.Deprecation{Schema: declcfg.SchemaDeprecation, Package: pkgName}, deprecation)
 
@@ -863,7 +863,7 @@ func TestUnequalPriority(t *testing.T) {
 	_, _, err = r.Resolve(context.Background(), ce, nil)
 	require.ErrorContains(t, err, `from catalog "a": no bundles found`)
 	assert.Equal(t, []string{"a"}, consulted)
-	deprecation, deprecationErr = r.GetPackageDeprecation(context.Background(), ce)
+	deprecation, deprecationErr = r.GetDeprecations(context.Background(), ce)
 	require.NoError(t, deprecationErr)
 	assert.Equal(t, &declcfg.Deprecation{Schema: declcfg.SchemaDeprecation, Package: pkgName}, deprecation)
 }
@@ -890,7 +890,7 @@ func TestMultiplePriority(t *testing.T) {
 	require.ErrorContains(t, err, "in multiple catalogs with the same priority 1: [a c]")
 	assert.Nil(t, gotBundle)
 	assert.Nil(t, gotVersion)
-	_, deprecationErr := r.GetPackageDeprecation(context.Background(), ce)
+	_, deprecationErr := r.GetDeprecations(context.Background(), ce)
 	require.ErrorContains(t, deprecationErr, "in multiple catalogs with the same priority 1")
 }
 
@@ -937,7 +937,7 @@ func TestMultipleChannels(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, genBundle(pkgName, "2.0.0"), *gotBundle)
 	assert.Equal(t, declcfg.VersionRelease{Version: bsemver.MustParse("2.0.0")}, *gotVersion)
-	gotDeprecation, deprecationErr := r.GetPackageDeprecation(context.Background(), ce)
+	gotDeprecation, deprecationErr := r.GetDeprecations(context.Background(), ce)
 	require.NoError(t, deprecationErr)
 	assert.Equal(t, ptr.To(packageDeprecation(pkgName)), gotDeprecation)
 }
@@ -1016,8 +1016,8 @@ func TestSomeCatalogsDisabled(t *testing.T) {
 	require.Equal(t, []string{"enabledCatalog"}, consulted)
 }
 
-// TestDeprecationSources covers the optional deprecation source methods
-// implemented by CatalogResolver: each returns the selected package's
+// TestDeprecationSources covers the optional deprecation source method
+// implemented by CatalogResolver: it returns the selected package's
 // deprecation data, and a package that cannot be found means no evidence
 // can be established.
 func TestDeprecationSources(t *testing.T) {
@@ -1035,23 +1035,11 @@ func TestDeprecationSources(t *testing.T) {
 	}
 	r := CatalogResolver{ListCatalogsFunc: w.ListCatalogs, GetPackageFunc: w.GetPackage}
 	ce := buildFooClusterExtension(pkgName, []string{}, "", ocv1.UpgradeConstraintPolicyCatalogProvided)
-	expected := ptr.To(packageDeprecation(pkgName))
 
-	t.Run("package", func(t *testing.T) {
-		got, err := r.GetPackageDeprecation(context.Background(), ce)
-		require.NoError(t, err)
-		assert.Equal(t, expected, got)
-	})
-	t.Run("channels", func(t *testing.T) {
-		got, err := r.GetChannelDeprecations(context.Background(), ce)
-		require.NoError(t, err)
-		assert.Equal(t, expected, got)
-	})
-	t.Run("bundles", func(t *testing.T) {
-		got, err := r.GetBundleDeprecations(context.Background(), ce, ocv1.BundleMetadata{Name: bundleName(pkgName, "1.0.0")})
-		require.NoError(t, err)
-		assert.Equal(t, expected, got)
-	})
+	got, err := r.GetDeprecations(context.Background(), ce)
+	require.NoError(t, err)
+	assert.Equal(t, ptr.To(packageDeprecation(pkgName)), got)
+
 	t.Run("missing package means unknown evidence", func(t *testing.T) {
 		empty := staticCatalogs{
 			"a": func() (*declcfg.DeclarativeConfig, *ocv1.ClusterCatalogSpec, error) {
@@ -1059,7 +1047,7 @@ func TestDeprecationSources(t *testing.T) {
 			},
 		}
 		missingResolver := CatalogResolver{ListCatalogsFunc: empty.ListCatalogs, GetPackageFunc: empty.GetPackage}
-		_, err := missingResolver.GetPackageDeprecation(context.Background(), ce)
+		_, err := missingResolver.GetDeprecations(context.Background(), ce)
 		require.ErrorContains(t, err, `not found in any eligible catalog`)
 	})
 }

@@ -109,7 +109,7 @@ type boxcutterReconcilerConfigurator struct {
 	mgr                   manager.Manager
 	preflights            []applier.Preflight
 	regv1ManifestProvider applier.ManifestProvider
-	bundleSources         controllers.Resolvers
+	bundleSources         controllers.BundleSources
 	imageCache            imageutil.Cache
 	imagePuller           imageutil.Puller
 	finalizers            crfinalizer.Finalizers
@@ -119,7 +119,7 @@ type helmReconcilerConfigurator struct {
 	mgr                   manager.Manager
 	preflights            []applier.Preflight
 	regv1ManifestProvider applier.ManifestProvider
-	bundleSources         controllers.Resolvers
+	bundleSources         controllers.BundleSources
 	imageCache            imageutil.Cache
 	imagePuller           imageutil.Puller
 	finalizers            crfinalizer.Finalizers
@@ -450,8 +450,12 @@ func run() error {
 		}
 	}
 
-	bundleSources := controllers.Resolvers{
-		ocv1.SourceTypeCatalog: &controllers.CatalogSource{Resolver: resolver, Client: cl},
+	// The source is constructed per For call (see BundleSources); the
+	// resolver is stateless and shared.
+	bundleSources := controllers.BundleSources{
+		ocv1.SourceTypeCatalog: func(ext *ocv1.ClusterExtension) (controllers.BundleSource, error) {
+			return controllers.NewCatalogSource(ext.Spec.Source.Catalog, resolver, cl)
+		},
 	}
 	ceReconciler := &controllers.ClusterExtensionReconciler{
 		Client:    cl,
@@ -670,7 +674,6 @@ func (c *boxcutterReconcilerConfigurator) Configure(ceReconciler *controllers.Cl
 		SystemNamespace:   cfg.systemNamespace,
 		FieldOwner:        fieldOwner,
 	}
-	ceReconciler.Resolvers = c.bundleSources
 	ceReconciler.ReconcileSteps = []controllers.ReconcileStepFunc{
 		controllers.HandleFinalizers(c.finalizers),
 		controllers.ValidateClusterExtension(
@@ -729,7 +732,6 @@ func (c *helmReconcilerConfigurator) Configure(ceReconciler *controllers.Cluster
 		TrackingCache:                 c.trackingCache,
 	}
 	revisionStatesGetter := &controllers.HelmRevisionStatesGetter{ActionClientGetter: acg}
-	ceReconciler.Resolvers = c.bundleSources
 	ceReconciler.ReconcileSteps = []controllers.ReconcileStepFunc{
 		controllers.HandleFinalizers(c.finalizers),
 		controllers.ValidateClusterExtension(

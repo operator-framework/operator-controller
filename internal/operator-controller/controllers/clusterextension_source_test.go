@@ -26,16 +26,14 @@ import (
 
 // TestSource is an in-memory policy, not a production API source. It provides
 // no deprecation evidence: sources without deprecation data are reported
-// exactly like sources whose evaluation found none.
+// exactly like sources whose evaluation found none. It implements the
+// optional BundleSourceChangePolicy, returning enqueue, so tests can
+// exercise event routing.
 type TestSource struct {
 	result   *RevisionMetadata
 	err      error
 	maintain bool
 	enqueue  bool
-}
-
-func (s *TestSource) ValidateSource(*ocv1.ClusterExtension) error {
-	return nil
 }
 
 func (s *TestSource) Resolve(context.Context, *ocv1.ClusterExtension, *ocv1.BundleMetadata) (*RevisionMetadata, error) {
@@ -46,12 +44,41 @@ func (s *TestSource) RecoverFromResolutionError(_ context.Context, _ *ocv1.Clust
 	return nil, resolveErr
 }
 
-func (s *TestSource) ReconcileOnCatalogChange(*ocv1.ClusterExtension, *ocv1.ClusterCatalog) bool {
+func (s *TestSource) ReconcileOnBundleSourceChange(*ocv1.ClusterExtension, client.Object) bool {
 	return s.enqueue
 }
 
 func (s *TestSource) CanMaintainWithoutContent(*ocv1.ClusterExtension, *RevisionStates, *RevisionMetadata) bool {
 	return s.maintain
+}
+
+// staticSource adapts a prebuilt source to the per-reconcile constructor
+// registry.
+func staticSource(s BundleSource) func(*ocv1.ClusterExtension) (BundleSource, error) {
+	return func(*ocv1.ClusterExtension) (BundleSource, error) { return s, nil }
+}
+
+// catalogSource wires the real catalog constructor into the registry.
+func catalogSource(r resolve.Resolver, c client.Client) func(*ocv1.ClusterExtension) (BundleSource, error) {
+	return func(ext *ocv1.ClusterExtension) (BundleSource, error) {
+		return NewCatalogSource(ext.Spec.Source.Catalog, r, c)
+	}
+}
+
+// mandatoryOnlySource implements only the mandatory BundleSource contract,
+// so catalog events must not enqueue its extensions.
+type mandatoryOnlySource struct{}
+
+func (mandatoryOnlySource) Resolve(context.Context, *ocv1.ClusterExtension, *ocv1.BundleMetadata) (*RevisionMetadata, error) {
+	return nil, nil
+}
+
+func (mandatoryOnlySource) RecoverFromResolutionError(_ context.Context, _ *ocv1.ClusterExtension, _ *RevisionStates, resolveErr error) (*RevisionMetadata, error) {
+	return nil, resolveErr
+}
+
+func (mandatoryOnlySource) CanMaintainWithoutContent(*ocv1.ClusterExtension, *RevisionStates, *RevisionMetadata) bool {
+	return false
 }
 
 // deprecatingResolver is a resolver fake that also provides deprecation
@@ -62,15 +89,7 @@ type deprecatingResolver struct {
 	queryErr    error
 }
 
-func (r deprecatingResolver) GetPackageDeprecation(context.Context, *ocv1.ClusterExtension) (*declcfg.Deprecation, error) {
-	return r.deprecation, r.queryErr
-}
-
-func (r deprecatingResolver) GetChannelDeprecations(context.Context, *ocv1.ClusterExtension) (*declcfg.Deprecation, error) {
-	return r.deprecation, r.queryErr
-}
-
-func (r deprecatingResolver) GetBundleDeprecations(context.Context, *ocv1.ClusterExtension, ...ocv1.BundleMetadata) (*declcfg.Deprecation, error) {
+func (r deprecatingResolver) GetDeprecations(context.Context, *ocv1.ClusterExtension) (*declcfg.Deprecation, error) {
 	return r.deprecation, r.queryErr
 }
 
@@ -122,7 +141,7 @@ func TestSourceWithoutDeprecationDataManifestsAsNotDeprecated(t *testing.T) {
 			state := &reconcileState{revisionStates: &RevisionStates{Installed: installed}}
 			source := &TestSource{result: sourceRevision("selected", "2.0.0"), err: tc.err}
 			ext := sourceExtension("TestSource")
-			_, err := ResolveBundle(Resolvers{"TestSource": source})(t.Context(), state, ext)
+			_, err := ResolveBundle(BundleSources{"TestSource": staticSource(source)})(t.Context(), state, ext)
 			require.ErrorIs(t, err, tc.err)
 			for _, condType := range []string{ocv1.ClusterExtensionTypeDeprecated, ocv1.ClusterExtensionTypePackageDeprecated, ocv1.ClusterExtensionTypeChannelDeprecated, ocv1.ClusterExtensionTypeBundleDeprecated} {
 				condition := apimeta.FindStatusCondition(ext.Status.Conditions, condType)
@@ -147,11 +166,9 @@ func TestSourceSelectionOwnsResolution(t *testing.T) {
 					state.revisionStates.RollingOut = []*RevisionMetadata{rollingRevision}
 				}
 				source := &TestSource{result: target, err: sourceErr}
-				sources := Resolvers{
-					"TestSource": source,
-					ocv1.SourceTypeCatalog: &CatalogSource{
-						Resolver: resolve.Func(forbiddenCatalogResolver), Client: &forbiddenCatalogClient{},
-					},
+				sources := BundleSources{
+					"TestSource":           staticSource(source),
+					ocv1.SourceTypeCatalog: catalogSource(resolve.Func(forbiddenCatalogResolver), &forbiddenCatalogClient{}),
 				}
 				ext := sourceExtension("TestSource")
 				_, err := ResolveBundle(sources)(t.Context(), state, ext)
@@ -187,13 +204,12 @@ func testingName(rolling bool, err error) string {
 }
 
 func TestSourceLookupRejectsUnknownAndNilBeforeRollout(t *testing.T) {
-	var typedNil *TestSource
-	for _, sourceType := range []string{"Unknown", "Nil", "TypedNil"} {
+	for _, sourceType := range []string{"Unknown", "Nil"} {
 		for _, rolling := range []bool{false, true} {
 			t.Run(sourceType+"/"+testingName(rolling, nil), func(t *testing.T) {
-				sources := Resolvers{
-					"Nil": nil, "TypedNil": typedNil,
-					ocv1.SourceTypeCatalog: &CatalogSource{Resolver: resolve.Func(forbiddenCatalogResolver), Client: &forbiddenCatalogClient{}},
+				sources := BundleSources{
+					"Nil":                  nil,
+					ocv1.SourceTypeCatalog: catalogSource(resolve.Func(forbiddenCatalogResolver), &forbiddenCatalogClient{}),
 				}
 				state := &reconcileState{revisionStates: &RevisionStates{}}
 				if rolling {
@@ -211,7 +227,7 @@ func TestCatalogSourcePreservesFirstRollingRevision(t *testing.T) {
 	first, last := sourceRevision("first", "1.0.0"), sourceRevision("last", "2.0.0")
 	state := &reconcileState{revisionStates: &RevisionStates{RollingOut: []*RevisionMetadata{first, last}}}
 	ext := sourceExtension(ocv1.SourceTypeCatalog)
-	sources := Resolvers{ocv1.SourceTypeCatalog: &CatalogSource{Resolver: resolve.Func(forbiddenCatalogResolver), Client: &forbiddenCatalogClient{}}}
+	sources := BundleSources{ocv1.SourceTypeCatalog: catalogSource(resolve.Func(forbiddenCatalogResolver), &forbiddenCatalogClient{})}
 	_, err := ResolveBundle(sources)(t.Context(), state, ext)
 	require.NoError(t, err)
 	require.Same(t, first, state.resolvedRevisionMetadata)
@@ -231,7 +247,7 @@ func TestDeprecationEvidenceCollectedDuringRollout(t *testing.T) {
 		Func:        resolve.Func(forbiddenCatalogResolver),
 		deprecation: deprecation,
 	}
-	_, err := ResolveBundle(Resolvers{ocv1.SourceTypeCatalog: &CatalogSource{Resolver: r, Client: &forbiddenCatalogClient{}}})(t.Context(), state, ext)
+	_, err := ResolveBundle(BundleSources{ocv1.SourceTypeCatalog: catalogSource(r, &forbiddenCatalogClient{})})(t.Context(), state, ext)
 	require.NoError(t, err)
 	require.Same(t, rolling, state.resolvedRevisionMetadata)
 	condition := apimeta.FindStatusCondition(ext.Status.Conditions, ocv1.ClusterExtensionTypePackageDeprecated)
@@ -240,29 +256,88 @@ func TestDeprecationEvidenceCollectedDuringRollout(t *testing.T) {
 }
 
 func TestCatalogPolicyRequiresCatalogConfiguration(t *testing.T) {
-	for _, sourceType := range []string{ocv1.SourceTypeCatalog, "TestSource"} {
-		t.Run(sourceType, func(t *testing.T) {
-			ext := sourceExtension(sourceType)
-			ext.Spec.Source.Catalog = nil
-			exists, err := CheckCatalogsExist(t.Context(), &forbiddenCatalogClient{}, ext)
-			require.ErrorContains(t, err, "require a Catalog source")
-			require.False(t, exists)
-		})
-	}
 	ext := sourceExtension(ocv1.SourceTypeCatalog)
 	ext.Spec.Source.Catalog = nil
-	source := &CatalogSource{Resolver: resolve.Func(forbiddenCatalogResolver), Client: &forbiddenCatalogClient{}}
+	sources := BundleSources{ocv1.SourceTypeCatalog: catalogSource(resolve.Func(forbiddenCatalogResolver), &forbiddenCatalogClient{})}
 	for _, rolling := range []bool{false, true} {
 		t.Run(testingName(rolling, nil), func(t *testing.T) {
 			state := &reconcileState{revisionStates: &RevisionStates{}}
 			if rolling {
 				state.revisionStates.RollingOut = []*RevisionMetadata{sourceRevision("rolling", "1.0.0")}
 			}
-			_, err := ResolveBundle(Resolvers{ocv1.SourceTypeCatalog: source})(t.Context(), state, ext)
+			_, err := ResolveBundle(sources)(t.Context(), state, ext)
 			require.ErrorContains(t, err, "catalog source requires spec.source.catalog")
 			require.Nil(t, state.resolvedRevisionMetadata)
 		})
 	}
+}
+
+// countingDeprecationResolver counts deprecation fetches.
+type countingDeprecationResolver struct {
+	Func        resolve.Func
+	deprecation *declcfg.Deprecation
+	err         error
+	fetches     int
+}
+
+func (r *countingDeprecationResolver) Resolve(ctx context.Context, ext *ocv1.ClusterExtension, installed *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, error) {
+	return r.Func(ctx, ext, installed)
+}
+
+func (r *countingDeprecationResolver) GetDeprecations(context.Context, *ocv1.ClusterExtension) (*declcfg.Deprecation, error) {
+	r.fetches++
+	return r.deprecation, r.err
+}
+
+// TestDeprecationEvidenceFetchedOnceAndReprojected covers the per-reconcile
+// evidence lifecycle: ResolveBundle collects the evidence once, and the
+// post-rollout refresh in ApplyBundle re-projects the stored evidence for
+// the newly installed bundle without fetching again.
+func TestDeprecationEvidenceFetchedOnceAndReprojected(t *testing.T) {
+	deprecation := &declcfg.Deprecation{Entries: []declcfg.DeprecationEntry{{
+		Reference: declcfg.PackageScopedReference{Schema: declcfg.SchemaPackage, Name: "example"}, Message: "deprecated package",
+	}}}
+	r := &countingDeprecationResolver{
+		Func: resolve.Func(func(context.Context, *ocv1.ClusterExtension, *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, error) {
+			return &declcfg.Bundle{Name: "example.v1", Package: "example", Image: "example/bundle:v1"}, &declcfg.VersionRelease{Version: semver.MustParse("1.0.0")}, nil
+		}),
+		deprecation: deprecation,
+	}
+	state := &reconcileState{revisionStates: &RevisionStates{}}
+	ext := sourceExtension(ocv1.SourceTypeCatalog)
+	sources := BundleSources{ocv1.SourceTypeCatalog: catalogSource(r, &forbiddenCatalogClient{})}
+
+	_, err := ResolveBundle(sources)(t.Context(), state, ext)
+	require.NoError(t, err)
+	require.Equal(t, 1, r.fetches)
+	require.Equal(t, metav1.ConditionTrue, apimeta.FindStatusCondition(ext.Status.Conditions, ocv1.ClusterExtensionTypePackageDeprecated).Status)
+	// Nothing is installed yet, so the bundle condition is Absent.
+	require.Equal(t, metav1.ConditionUnknown, apimeta.FindStatusCondition(ext.Status.Conditions, ocv1.ClusterExtensionTypeBundleDeprecated).Status)
+
+	_, err = ApplyBundle(successfulSourceApplier{})(t.Context(), state, ext)
+	require.NoError(t, err)
+	// The refresh re-projects the stored evidence; no second fetch.
+	require.Equal(t, 1, r.fetches)
+	require.NotNil(t, state.revisionStates.Installed)
+}
+
+// TestDeprecationEvidenceUnknownOnFailedQuery covers a capable source whose
+// query fails: the evidence is unknown.
+func TestDeprecationEvidenceUnknownOnFailedQuery(t *testing.T) {
+	r := &countingDeprecationResolver{
+		Func: resolve.Func(func(context.Context, *ocv1.ClusterExtension, *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, error) {
+			return &declcfg.Bundle{Name: "example.v1", Package: "example", Image: "example/bundle:v1"}, &declcfg.VersionRelease{Version: semver.MustParse("1.0.0")}, nil
+		}),
+		err: errors.New("catalog data unavailable"),
+	}
+	state := &reconcileState{revisionStates: &RevisionStates{}}
+	ext := sourceExtension(ocv1.SourceTypeCatalog)
+	sources := BundleSources{ocv1.SourceTypeCatalog: catalogSource(r, &forbiddenCatalogClient{})}
+
+	_, err := ResolveBundle(sources)(t.Context(), state, ext)
+	require.NoError(t, err)
+	require.Equal(t, 1, r.fetches)
+	require.Equal(t, metav1.ConditionUnknown, apimeta.FindStatusCondition(ext.Status.Conditions, ocv1.ClusterExtensionTypePackageDeprecated).Status)
 }
 
 func TestCatalogSourceDeprecationEvidence(t *testing.T) {
@@ -291,7 +366,7 @@ func TestCatalogSourceDeprecationEvidence(t *testing.T) {
 				deprecation: tc.deprecation,
 				queryErr:    tc.queryErr,
 			}
-			_, err := ResolveBundle(Resolvers{ocv1.SourceTypeCatalog: &CatalogSource{Resolver: r, Client: &forbiddenCatalogClient{}}})(t.Context(), state, ext)
+			_, err := ResolveBundle(BundleSources{ocv1.SourceTypeCatalog: catalogSource(r, &forbiddenCatalogClient{})})(t.Context(), state, ext)
 			require.ErrorIs(t, err, tc.err)
 			require.Equal(t, tc.status, apimeta.FindStatusCondition(ext.Status.Conditions, ocv1.ClusterExtensionTypePackageDeprecated).Status)
 		})
@@ -316,7 +391,7 @@ func TestCatalogSourceFallbackPreservesVersionStringPolicy(t *testing.T) {
 				r := resolve.Func(func(context.Context, *ocv1.ClusterExtension, *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, error) {
 					return nil, nil, resolutionErr
 				})
-				_, err := ResolveBundle(Resolvers{ocv1.SourceTypeCatalog: &CatalogSource{Resolver: r, Client: builder.Build()}})(t.Context(), state, ext)
+				_, err := ResolveBundle(BundleSources{ocv1.SourceTypeCatalog: catalogSource(r, builder.Build())})(t.Context(), state, ext)
 				if catalogExists || version == ">=1.0.0" {
 					require.ErrorIs(t, err, resolutionErr)
 					require.Nil(t, state.resolvedRevisionMetadata)
@@ -337,19 +412,19 @@ func TestUnpackUsesSelectedSourceMaintenancePolicy(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		sourceType string
-		source     Resolver
+		source     func(*ocv1.ClusterExtension) (BundleSource, error)
 		wantError  bool
 	}{
-		{name: "catalog legacy name version", sourceType: ocv1.SourceTypeCatalog, source: &CatalogSource{Resolver: resolve.Func(forbiddenCatalogResolver), Client: &forbiddenCatalogClient{}}},
-		{name: "test rejects maintenance", sourceType: "TestSource", source: &TestSource{result: target}, wantError: true},
-		{name: "test permits maintenance", sourceType: "TestSource", source: &TestSource{result: target, maintain: true}},
+		{name: "catalog legacy name version", sourceType: ocv1.SourceTypeCatalog, source: catalogSource(resolve.Func(forbiddenCatalogResolver), &forbiddenCatalogClient{})},
+		{name: "test rejects maintenance", sourceType: "TestSource", source: staticSource(&TestSource{result: target}), wantError: true},
+		{name: "test permits maintenance", sourceType: "TestSource", source: staticSource(&TestSource{result: target, maintain: true})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			state := &reconcileState{
 				revisionStates: &RevisionStates{Installed: installed, RollingOut: []*RevisionMetadata{target}},
 			}
 			ext := sourceExtension(tc.sourceType)
-			_, err := ResolveBundle(Resolvers{tc.sourceType: tc.source})(t.Context(), state, ext)
+			_, err := ResolveBundle(BundleSources{tc.sourceType: tc.source})(t.Context(), state, ext)
 			require.NoError(t, err)
 			_, err = UnpackBundle(&imageutil.FakePuller{Error: pullErr}, nil)(t.Context(), state, ext)
 			if tc.wantError {
@@ -365,16 +440,19 @@ func TestUnpackUsesSelectedSourceMaintenancePolicy(t *testing.T) {
 func TestCatalogEventUsesSourcePolicy(t *testing.T) {
 	sch := runtime.NewScheme()
 	require.NoError(t, ocv1.AddToScheme(sch))
-	objects := make([]client.Object, 0, 5)
-	for _, name := range []string{ocv1.SourceTypeCatalog, "TestSource", "InterestedTestSource", "Unknown", "Nil"} {
+	objects := make([]client.Object, 0, 6)
+	for _, name := range []string{ocv1.SourceTypeCatalog, "TestSource", "InterestedTestSource", "MandatoryOnly", "Unknown", "Nil"} {
 		ext := sourceExtension(name)
 		ext.Name = name
 		objects = append(objects, ext)
 	}
 	c := fake.NewClientBuilder().WithScheme(sch).WithObjects(objects...).Build()
-	sources := Resolvers{
-		ocv1.SourceTypeCatalog: &CatalogSource{Client: &forbiddenCatalogClient{}},
-		"TestSource":           &TestSource{}, "InterestedTestSource": &TestSource{enqueue: true}, "Nil": nil,
+	sources := BundleSources{
+		ocv1.SourceTypeCatalog: catalogSource(nil, &forbiddenCatalogClient{}),
+		"TestSource":           staticSource(&TestSource{}),
+		"InterestedTestSource": staticSource(&TestSource{enqueue: true}),
+		"MandatoryOnly":        staticSource(mandatoryOnlySource{}),
+		"Nil":                  nil,
 	}
 	requests := clusterExtensionRequestsForCatalog(c, logr.Discard(), sources)(t.Context(), &ocv1.ClusterCatalog{})
 	names := make([]string, 0, len(requests))

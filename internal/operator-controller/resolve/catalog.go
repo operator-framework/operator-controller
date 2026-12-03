@@ -128,23 +128,9 @@ func (r *CatalogResolver) Resolve(ctx context.Context, ext *ocv1.ClusterExtensio
 	return resolvedBundle, resolvedBundleVersion, nil
 }
 
-// GetPackageDeprecation returns the deprecation data recorded for the
-// extension's desired package. It implements PackageDeprecationSource.
-func (r *CatalogResolver) GetPackageDeprecation(ctx context.Context, ext *ocv1.ClusterExtension) (*declcfg.Deprecation, error) {
-	return r.packageDeprecation(ctx, ext)
-}
-
-// GetChannelDeprecations returns the deprecation data recorded for the
-// extension's desired package; channel-scoped entries are filtered when the
-// evidence is projected onto conditions. It implements ChannelDeprecationSource.
-func (r *CatalogResolver) GetChannelDeprecations(ctx context.Context, ext *ocv1.ClusterExtension) (*declcfg.Deprecation, error) {
-	return r.packageDeprecation(ctx, ext)
-}
-
-// GetBundleDeprecations returns the deprecation data recorded for the
-// extension's desired package; bundle-scoped entries are filtered when the
-// evidence is projected onto conditions. It implements BundleDeprecationSource.
-func (r *CatalogResolver) GetBundleDeprecations(ctx context.Context, ext *ocv1.ClusterExtension, _ ...ocv1.BundleMetadata) (*declcfg.Deprecation, error) {
+// GetDeprecations returns the deprecation data recorded for the extension's
+// desired package. It implements DeprecationSource.
+func (r *CatalogResolver) GetDeprecations(ctx context.Context, ext *ocv1.ClusterExtension) (*declcfg.Deprecation, error) {
 	return r.packageDeprecation(ctx, ext)
 }
 

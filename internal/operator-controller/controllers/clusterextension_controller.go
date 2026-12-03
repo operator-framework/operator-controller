@@ -65,7 +65,8 @@ type reconcileState struct {
 	revisionStates           *RevisionStates
 	resolvedRevisionMetadata *RevisionMetadata
 	imageFS                  fs.FS
-	bundleSource             Resolver
+	bundleSource             BundleSource
+	deprecationEvidence      DeprecationEvidence
 }
 
 // ReconcileStepFunc represents a single step in the ClusterExtension reconciliation process.
@@ -103,7 +104,7 @@ func (steps *ReconcileSteps) Reconcile(ctx context.Context, ext *ocv1.ClusterExt
 type ClusterExtensionReconciler struct {
 	client.Client
 	ReconcileSteps ReconcileSteps
-	Resolvers      Resolvers
+	Resolvers      BundleSources
 }
 
 type StorageMigrator interface {
@@ -206,19 +207,25 @@ func ensureFailureConditionsWithReason(ext *ocv1.ClusterExtension, reason v1alph
 	}
 }
 
-// DeprecationEvidence is the deprecation data collected from a source's
-// optional deprecation interfaces (see resolve.PackageDeprecationSource and
-// friends). Known is false when a capable source's query failed; sources
-// that do not implement the interfaces produce known, empty evidence and are
-// reported exactly like sources whose evaluation found no deprecations.
+// DeprecationEvidence is the deprecation data collected from a bundle
+// source's optional deprecation capability, stored once per reconcile.
+// Deprecation is the package's complete deprecation record; its entries
+// reference package, channel, and bundle scopes, each with its own
+// message. Known is false when a capable source's query failed; sources
+// without the capability produce known, empty evidence and are reported
+// exactly like sources whose evaluation found no deprecations.
 type DeprecationEvidence struct {
-	PackageDeprecation *declcfg.Deprecation
-	ChannelDeprecation *declcfg.Deprecation
-	BundleDeprecation  *declcfg.Deprecation
-	Known              bool
+	Deprecation *declcfg.Deprecation
+	Known       bool
 }
 
 // SetDeprecationStatus updates deprecation conditions based on source evidence.
+//
+// The record's entries are split onto conditions by reference scope:
+// package entries onto PackageDeprecated, channel entries onto
+// ChannelDeprecated (filtered to the extension's desired channels), and
+// bundle entries onto BundleDeprecated (filtered to the installed bundle),
+// each keeping its own message. Deprecated carries all of them.
 //
 // Behavior (following Kubernetes API conventions - conditions always present):
 //   - IS deprecated -> condition True with Reason: Deprecated
@@ -277,9 +284,9 @@ func SetDeprecationStatus(ext *ocv1.ClusterExtension, installedBundleName string
 		return
 	}
 
-	packageMessages := collectDeprecationMessages(packageDeprecationEntries(evidence.PackageDeprecation))
-	channelMessages := collectDeprecationMessages(channelDeprecationEntries(ext, evidence.ChannelDeprecation))
-	bundleEntries, bundleStatus := bundleDeprecationEntries(evidence.BundleDeprecation, installedBundleName)
+	packageMessages := collectDeprecationMessages(packageDeprecationEntries(evidence.Deprecation))
+	channelMessages := collectDeprecationMessages(channelDeprecationEntries(ext, evidence.Deprecation))
+	bundleEntries, bundleStatus := bundleDeprecationEntries(evidence.Deprecation, installedBundleName)
 	bundleMessages := collectDeprecationMessages(bundleEntries)
 
 	// Handle available evidence: set conditions to True when deprecated, False when not.
@@ -521,7 +528,7 @@ func wrapErrorWithResolutionInfo(resolved ocv1.BundleMetadata, err error) error 
 }
 
 // Generate reconcile requests for all cluster extensions affected by a catalog change
-func clusterExtensionRequestsForCatalog(c client.Reader, logger logr.Logger, sources Resolvers) crhandler.MapFunc {
+func clusterExtensionRequestsForCatalog(c client.Reader, logger logr.Logger, sources BundleSources) crhandler.MapFunc {
 	return func(ctx context.Context, obj client.Object) []reconcile.Request {
 		catalog, ok := obj.(*ocv1.ClusterCatalog)
 		if !ok {
@@ -536,7 +543,11 @@ func clusterExtensionRequestsForCatalog(c client.Reader, logger logr.Logger, sou
 		var requests []reconcile.Request
 		for _, ext := range clusterExtensions.Items {
 			source, err := sources.For(&ext)
-			if err != nil || !source.ReconcileOnCatalogChange(&ext, catalog) {
+			if err != nil {
+				continue
+			}
+			policy, ok := source.(BundleSourceChangePolicy)
+			if !ok || !policy.ReconcileOnBundleSourceChange(&ext, catalog) {
 				continue
 			}
 			requests = append(requests, reconcile.Request{

@@ -32,24 +32,45 @@ import (
 	"github.com/operator-framework/operator-controller/internal/operator-controller/resolve"
 )
 
-// CatalogSource preserves Catalog resolution and lifecycle policies.
+// CatalogSource preserves Catalog resolution and lifecycle policies for a
+// single ClusterExtension. It is constructed per reconcile from
+// spec.source.catalog; NewCatalogSource fails closed when the payload is
+// missing, so Config is never nil.
 type CatalogSource struct {
-	Resolver resolve.Resolver
-	Client   client.Client
+	Config  *ocv1.CatalogFilter
+	Catalog resolve.Resolver
+	Client  client.Client
+
+	// deprecations is Catalog narrowed to its deprecation capability; nil
+	// when Catalog lacks it.
+	deprecations resolve.DeprecationSource
 }
 
 var (
-	_ Resolver                         = (*CatalogSource)(nil)
-	_ resolve.PackageDeprecationSource = (*CatalogSource)(nil)
-	_ resolve.ChannelDeprecationSource = (*CatalogSource)(nil)
-	_ resolve.BundleDeprecationSource  = (*CatalogSource)(nil)
+	_ BundleSource              = (*CatalogSource)(nil)
+	_ BundleSourceChangePolicy  = (*CatalogSource)(nil)
+	_ resolve.DeprecationSource = (*CatalogSource)(nil)
 )
 
-// ValidateSource rejects a missing Catalog payload before any rollout
-// continuation, resolution, or catalog access.
-func (s *CatalogSource) ValidateSource(ext *ocv1.ClusterExtension) error {
-	if ext.Spec.Source.Catalog == nil {
-		return fmt.Errorf("catalog source requires spec.source.catalog")
+// NewCatalogSource constructs the Catalog bundle source for one
+// ClusterExtension. It returns an error when the catalog payload is absent.
+// The CRD already rejects such objects at admission; this also covers
+// persisted objects that predate that validation.
+func NewCatalogSource(catalog *ocv1.CatalogFilter, r resolve.Resolver, c client.Client) (*CatalogSource, error) {
+	if catalog == nil {
+		return nil, fmt.Errorf("catalog source requires spec.source.catalog")
+	}
+	return &CatalogSource{
+		Config:       catalog,
+		Catalog:      r,
+		deprecations: deprecationSource(r),
+		Client:       c,
+	}, nil
+}
+
+func deprecationSource(r resolve.Resolver) resolve.DeprecationSource {
+	if ds, ok := r.(resolve.DeprecationSource); ok {
+		return ds
 	}
 	return nil
 }
@@ -57,7 +78,7 @@ func (s *CatalogSource) ValidateSource(ext *ocv1.ClusterExtension) error {
 // Resolve selects a Catalog bundle for the extension.
 func (s *CatalogSource) Resolve(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*RevisionMetadata, error) {
 	log.FromContext(ctx).V(1).Info("resolving bundle")
-	bundle, version, err := s.Resolver.Resolve(ctx, ext, installedBundle)
+	bundle, version, err := s.Catalog.Resolve(ctx, ext, installedBundle)
 	if err != nil {
 		return nil, err
 	}
@@ -96,10 +117,7 @@ func (s *CatalogSource) RecoverFromResolutionError(ctx context.Context, ext *ocv
 	}
 
 	// Check if the spec is requesting a specific version that differs from installed
-	specVersion := ""
-	if ext.Spec.Source.Catalog != nil {
-		specVersion = ext.Spec.Source.Catalog.Version
-	}
+	specVersion := s.Config.Version
 	installedVersion := revisions.Installed.Version
 
 	// If spec requests a different version, we cannot fall back - must fail and retry
@@ -116,16 +134,13 @@ func (s *CatalogSource) RecoverFromResolutionError(ctx context.Context, ext *ocv
 
 	// No version change requested - check if ClusterCatalogs exist
 	// Only fall back if ClusterCatalogs have been deleted
-	catalogsExist, catalogCheckErr := CheckCatalogsExist(ctx, s.Client, ext)
+	catalogsExist, catalogCheckErr := s.CheckCatalogsExist(ctx)
 	if catalogCheckErr != nil {
 		msg := fmt.Sprintf("failed to resolve bundle: %v", resolveErr)
-		var catalogName string
-		if ext.Spec.Source.Catalog != nil {
-			catalogName = getCatalogNameFromSelector(ext.Spec.Source.Catalog.Selector)
-		}
+		catalogName := getCatalogNameFromSelector(s.Config.Selector)
 		l.Error(catalogCheckErr, "error checking if ClusterCatalogs exist, will retry resolution",
 			"resolutionError", resolveErr,
-			"packageName", getPackageName(ext),
+			"packageName", s.Config.PackageName,
 			"catalogName", catalogName)
 		setStatusProgressing(ext, resolveErr)
 		setInstalledStatusFromRevisionStates(ext, revisions)
@@ -137,12 +152,9 @@ func (s *CatalogSource) RecoverFromResolutionError(ctx context.Context, ext *ocv
 		// ClusterCatalogs exist but resolution failed - likely a transient issue (ClusterCatalog updating, cache stale, etc.)
 		// Retry resolution instead of falling back
 		msg := fmt.Sprintf("failed to resolve bundle, retrying: %v", resolveErr)
-		var catalogName string
-		if ext.Spec.Source.Catalog != nil {
-			catalogName = getCatalogNameFromSelector(ext.Spec.Source.Catalog.Selector)
-		}
+		catalogName := getCatalogNameFromSelector(s.Config.Selector)
 		l.Error(resolveErr, "resolution failed but matching ClusterCatalogs exist - retrying instead of falling back",
-			"packageName", getPackageName(ext),
+			"packageName", s.Config.PackageName,
 			"catalogName", catalogName)
 		setStatusProgressing(ext, resolveErr)
 		setInstalledStatusFromRevisionStates(ext, revisions)
@@ -153,13 +165,10 @@ func (s *CatalogSource) RecoverFromResolutionError(ctx context.Context, ext *ocv
 	// ClusterCatalogs don't exist (deleted) - fall back to installed bundle to maintain current state.
 	// The controller watches ClusterCatalog resources, so when ClusterCatalogs become available again,
 	// a reconcile will be triggered automatically, allowing the extension to upgrade.
-	var catalogName string
-	if ext.Spec.Source.Catalog != nil {
-		catalogName = getCatalogNameFromSelector(ext.Spec.Source.Catalog.Selector)
-	}
+	catalogName := getCatalogNameFromSelector(s.Config.Selector)
 	l.Info("matching ClusterCatalogs unavailable or deleted - falling back to installed bundle to maintain workload",
 		"resolutionError", resolveErr.Error(),
-		"packageName", getPackageName(ext),
+		"packageName", s.Config.PackageName,
 		"catalogName", catalogName,
 		"installedBundle", revisions.Installed.Name,
 		"installedVersion", revisions.Installed.Version)
@@ -170,43 +179,21 @@ func (s *CatalogSource) RecoverFromResolutionError(ctx context.Context, ext *ocv
 	return maintainInstalled(revisions), nil
 }
 
-// GetPackageDeprecation returns catalog deprecation evidence for the desired
+// GetDeprecations returns catalog deprecation evidence for the desired
 // package. CatalogSource requires a resolver that provides deprecations;
 // production wiring always uses *resolve.CatalogResolver.
-func (s *CatalogSource) GetPackageDeprecation(ctx context.Context, ext *ocv1.ClusterExtension) (*declcfg.Deprecation, error) {
-	deprecations, ok := s.Resolver.(resolve.PackageDeprecationSource)
-	if !ok {
-		return nil, fmt.Errorf("catalog source requires a resolver that provides package deprecations (got %T)", s.Resolver)
+func (s *CatalogSource) GetDeprecations(ctx context.Context, ext *ocv1.ClusterExtension) (*declcfg.Deprecation, error) {
+	if s.deprecations == nil {
+		return nil, fmt.Errorf("catalog source requires a resolver that provides deprecations (got %T)", s.Catalog)
 	}
-	return deprecations.GetPackageDeprecation(ctx, ext)
+	return s.deprecations.GetDeprecations(ctx, ext)
 }
 
-// GetChannelDeprecations returns catalog deprecation evidence for the desired
-// channels; channel-scoped entries are filtered when the evidence is
-// projected onto conditions.
-func (s *CatalogSource) GetChannelDeprecations(ctx context.Context, ext *ocv1.ClusterExtension) (*declcfg.Deprecation, error) {
-	deprecations, ok := s.Resolver.(resolve.ChannelDeprecationSource)
-	if !ok {
-		return nil, fmt.Errorf("catalog source requires a resolver that provides channel deprecations (got %T)", s.Resolver)
-	}
-	return deprecations.GetChannelDeprecations(ctx, ext)
-}
-
-// GetBundleDeprecations returns catalog deprecation evidence for the given
-// bundles; bundle-scoped entries are filtered when the evidence is projected
-// onto conditions.
-func (s *CatalogSource) GetBundleDeprecations(ctx context.Context, ext *ocv1.ClusterExtension, bundles ...ocv1.BundleMetadata) (*declcfg.Deprecation, error) {
-	deprecations, ok := s.Resolver.(resolve.BundleDeprecationSource)
-	if !ok {
-		return nil, fmt.Errorf("catalog source requires a resolver that provides bundle deprecations (got %T)", s.Resolver)
-	}
-	return deprecations.GetBundleDeprecations(ctx, ext, bundles...)
-}
-
-// ReconcileOnCatalogChange preserves the existing fan-out to Catalog extensions.
-// Catalog-to-extension provenance and selector-specific filtering remain unchanged.
-func (s *CatalogSource) ReconcileOnCatalogChange(*ocv1.ClusterExtension, *ocv1.ClusterCatalog) bool {
-	return true
+// ReconcileOnBundleSourceChange preserves the existing fan-out to Catalog
+// extensions: catalog sources reconcile on ClusterCatalog changes only.
+func (s *CatalogSource) ReconcileOnBundleSourceChange(_ *ocv1.ClusterExtension, bundleSource client.Object) bool {
+	_, ok := bundleSource.(*ocv1.ClusterCatalog)
+	return ok
 }
 
 // CanMaintainWithoutContent preserves the original name/version comparison.
@@ -225,41 +212,30 @@ func getCatalogNameFromSelector(selector *metav1.LabelSelector) string {
 	return selector.MatchLabels["olm.operatorframework.io/metadata.name"]
 }
 
-// getPackageName safely extracts the package name from the extension spec.
-// Returns empty string if Catalog source is nil.
-func getPackageName(ext *ocv1.ClusterExtension) string {
-	if ext.Spec.Source.Catalog == nil {
-		return ""
-	}
-	return ext.Spec.Source.Catalog.PackageName
-}
-
-// CheckCatalogsExist checks if any ClusterCatalogs matching the extension's selector exist.
-// Returns true if at least one matching ClusterCatalog exists, false if none exist.
-// Treats "CRD doesn't exist" errors as "no ClusterCatalogs exist" (returns false, nil).
-// Returns an error only if the check itself fails unexpectedly.
-func CheckCatalogsExist(ctx context.Context, c client.Client, ext *ocv1.ClusterExtension) (bool, error) {
-	if ext.Spec.Source.SourceType != ocv1.SourceTypeCatalog || ext.Spec.Source.Catalog == nil {
-		return false, fmt.Errorf("catalog existence checks require a Catalog source with spec.source.catalog")
-	}
+// CheckCatalogsExist checks if any ClusterCatalogs matching Config's
+// selector exist. Returns true if at least one matching ClusterCatalog
+// exists, false if none exist. Treats a missing ClusterCatalog kind as "no
+// ClusterCatalogs exist" (returns false, nil). Returns an error only if
+// the check itself fails unexpectedly.
+func (s *CatalogSource) CheckCatalogsExist(ctx context.Context) (bool, error) {
 	var catalogList *ocv1.ClusterCatalogList
 	var listErr error
 
-	if ext.Spec.Source.Catalog.Selector == nil {
+	if s.Config.Selector == nil {
 		// No selector means all ClusterCatalogs match - check if any ClusterCatalogs exist at all
 		catalogList = &ocv1.ClusterCatalogList{}
-		listErr = c.List(ctx, catalogList, client.Limit(1))
+		listErr = s.Client.List(ctx, catalogList, client.Limit(1))
 	} else {
 		// Convert label selector to k8slabels.Selector
 		// Note: An empty LabelSelector matches everything by default
-		selector, err := metav1.LabelSelectorAsSelector(ext.Spec.Source.Catalog.Selector)
+		selector, err := metav1.LabelSelectorAsSelector(s.Config.Selector)
 		if err != nil {
 			return false, fmt.Errorf("invalid catalog selector: %w", err)
 		}
 
 		// List ClusterCatalogs matching the selector (limit to 1 since we only care if any exist)
 		catalogList = &ocv1.ClusterCatalogList{}
-		listErr = c.List(ctx, catalogList, client.MatchingLabelsSelector{Selector: selector}, client.Limit(1))
+		listErr = s.Client.List(ctx, catalogList, client.MatchingLabelsSelector{Selector: selector}, client.Limit(1))
 	}
 
 	if listErr != nil {

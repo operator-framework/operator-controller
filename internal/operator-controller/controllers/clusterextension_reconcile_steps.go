@@ -124,28 +124,26 @@ func RetrieveRevisionStates(r RevisionStatesGetter) ReconcileStepFunc {
 	}
 }
 
-// ResolveBundle selects the extension's source policy, then resolves a
-// bundle. The shared step owns engagement: the source payload is validated
-// before rollout continuation, Resolve is called only at steady state,
-// recovery runs only when Resolve fails, and deprecation evidence is
-// collected from the source on every reconcile.
-func ResolveBundle(sources Resolvers) ReconcileStepFunc {
+// ResolveBundle constructs the extension's bundle source, then resolves a
+// bundle. The shared step owns engagement: construction validates the source
+// payload before rollout continuation and resolution, Resolve is called only
+// at steady state, recovery runs only when Resolve fails, and deprecation
+// evidence is collected from the source on every reconcile.
+func ResolveBundle(sources BundleSources) ReconcileStepFunc {
 	return func(ctx context.Context, state *reconcileState, ext *ocv1.ClusterExtension) (*ctrl.Result, error) {
 		source, err := sources.For(ext)
 		if err != nil {
 			setStatusProgressing(ext, err)
 			setInstalledStatusFromRevisionStates(ext, state.revisionStates)
-			ensureFailureConditionsWithReason(ext, ocv1.ClusterCatalogReasonRetrying, fmt.Sprintf("failed to resolve bundle: %v", err))
+			ensureFailureConditionsWithReason(ext, ocv1.ClusterExtensionReasonRetrying, fmt.Sprintf("failed to resolve bundle: %v", err))
+			// Keep deprecation conditions present and Unknown.
+			SetDeprecationStatus(ext, installedBundleName(state.revisionStates), DeprecationEvidence{})
 			return nil, err
 		}
 		state.bundleSource = source
 
 		var resolveErr error
-		if err := source.ValidateSource(ext); err != nil {
-			// Malformed source payloads fail closed before rollout
-			// continuation, resolution, or any backend call.
-			resolveErr = err
-		} else if len(state.revisionStates.RollingOut) > 0 {
+		if len(state.revisionStates.RollingOut) > 0 {
 			// Steady-state gate: continue the first rolling revision without
 			// consulting resolution.
 			state.resolvedRevisionMetadata = state.revisionStates.RollingOut[0]
@@ -162,14 +160,16 @@ func ResolveBundle(sources Resolvers) ReconcileStepFunc {
 			state.resolvedRevisionMetadata = resolved
 		}
 
-		// Deprecation evidence is collected from the source on every
-		// reconcile, including rollout continuation and resolution failures.
-		SetDeprecationStatus(ext, installedBundleName(state.revisionStates), deprecationEvidenceFromSource(ctx, source, ext, state.revisionStates))
+		// Deprecation evidence is collected once per reconcile and stored;
+		// the post-rollout refresh re-projects it for the newly installed
+		// bundle.
+		state.deprecationEvidence = deprecationEvidenceFromSource(ctx, source, ext)
+		SetDeprecationStatus(ext, installedBundleName(state.revisionStates), state.deprecationEvidence)
 
 		if resolveErr != nil {
 			setStatusProgressing(ext, resolveErr)
 			setInstalledStatusFromRevisionStates(ext, state.revisionStates)
-			ensureFailureConditionsWithReason(ext, ocv1.ClusterCatalogReasonRetrying, fmt.Sprintf("failed to resolve bundle: %v", resolveErr))
+			ensureFailureConditionsWithReason(ext, ocv1.ClusterExtensionReasonRetrying, fmt.Sprintf("failed to resolve bundle: %v", resolveErr))
 			return nil, resolveErr
 		}
 		return nil, nil
@@ -177,47 +177,19 @@ func ResolveBundle(sources Resolvers) ReconcileStepFunc {
 }
 
 // deprecationEvidenceFromSource collects deprecation evidence from the
-// source's optional deprecation interfaces. Sources that implement none of
-// them have no deprecation data and are reported exactly like sources whose
-// evaluation found no deprecations. A failing query from a capable source
-// makes the evidence unknown for every dimension.
-func deprecationEvidenceFromSource(ctx context.Context, source Resolver, ext *ocv1.ClusterExtension, revisions *RevisionStates) DeprecationEvidence {
-	l := log.FromContext(ctx)
-	evidence := DeprecationEvidence{Known: true}
-	if pds, ok := source.(resolve.PackageDeprecationSource); ok {
-		deprecation, err := pds.GetPackageDeprecation(ctx, ext)
+// source's optional deprecation capability. A source without the capability
+// is reported exactly like an evaluation that found no deprecations; a
+// failed query is the only unknown path.
+func deprecationEvidenceFromSource(ctx context.Context, source BundleSource, ext *ocv1.ClusterExtension) DeprecationEvidence {
+	if ds, ok := source.(resolve.DeprecationSource); ok {
+		deprecation, err := ds.GetDeprecations(ctx, ext)
 		if err != nil {
-			l.V(1).Info("package deprecation evidence unavailable", "error", err.Error())
+			log.FromContext(ctx).V(1).Info("deprecation evidence unavailable", "error", err.Error())
 			return DeprecationEvidence{}
 		}
-		evidence.PackageDeprecation = deprecation
+		return DeprecationEvidence{Deprecation: deprecation, Known: true}
 	}
-	if cds, ok := source.(resolve.ChannelDeprecationSource); ok {
-		deprecation, err := cds.GetChannelDeprecations(ctx, ext)
-		if err != nil {
-			l.V(1).Info("channel deprecation evidence unavailable", "error", err.Error())
-			return DeprecationEvidence{}
-		}
-		evidence.ChannelDeprecation = deprecation
-	}
-	if bds, ok := source.(resolve.BundleDeprecationSource); ok {
-		var bundles []ocv1.BundleMetadata
-		if revisions != nil {
-			if revisions.Installed != nil {
-				bundles = append(bundles, revisions.Installed.BundleMetadata)
-			}
-			for _, rolling := range revisions.RollingOut {
-				bundles = append(bundles, rolling.BundleMetadata)
-			}
-		}
-		deprecation, err := bds.GetBundleDeprecations(ctx, ext, bundles...)
-		if err != nil {
-			l.V(1).Info("bundle deprecation evidence unavailable", "error", err.Error())
-			return DeprecationEvidence{}
-		}
-		evidence.BundleDeprecation = deprecation
-	}
-	return evidence
+	return DeprecationEvidence{Known: true}
 }
 
 // installedBundleName returns the name of the installed bundle, if any.
@@ -326,9 +298,10 @@ func ApplyBundle(a Applier) ReconcileStepFunc {
 		}
 		setInstalledStatusFromRevisionStates(ext, state.revisionStates)
 
-		// Refresh source-specific deprecation conditions for the newly running bundle.
-		if rolloutSucceeded && state.revisionStates.Installed != nil && state.bundleSource != nil {
-			SetDeprecationStatus(ext, state.revisionStates.Installed.Name, deprecationEvidenceFromSource(ctx, state.bundleSource, ext, state.revisionStates))
+		// Re-project the stored deprecation evidence for the newly
+		// installed bundle.
+		if rolloutSucceeded && state.revisionStates.Installed != nil {
+			SetDeprecationStatus(ext, state.revisionStates.Installed.Name, state.deprecationEvidence)
 		}
 
 		// If there was an error applying the resolved bundle,

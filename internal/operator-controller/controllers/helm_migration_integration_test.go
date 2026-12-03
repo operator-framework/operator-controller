@@ -301,8 +301,10 @@ func TestHelmMigrationRollsOutPendingUpgradeAfterRestart(t *testing.T) {
 	})
 	ordinarySteps := controllers.ReconcileSteps{
 		controllers.RetrieveRevisionStates(&controllers.BoxcutterRevisionStatesGetter{Reader: e.cached}),
-		controllers.ResolveBundle(controllers.Resolvers{
-			ocv1.SourceTypeCatalog: &controllers.CatalogSource{Resolver: resolver, Client: e.cached},
+		controllers.ResolveBundle(controllers.BundleSources{
+			ocv1.SourceTypeCatalog: func(ext *ocv1.ClusterExtension) (controllers.BundleSource, error) {
+				return controllers.NewCatalogSource(ext.Spec.Source.Catalog, resolver, e.cached)
+			},
 		}),
 		controllers.UnpackBundle(&imageutil.FakePuller{ImageFS: bundle}, nil),
 		controllers.ApplyBundleWithBoxcutter(appl.Apply),
