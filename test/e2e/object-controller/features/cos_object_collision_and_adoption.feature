@@ -54,7 +54,7 @@ Feature: ClusterObjectSet object collision and adoption
       Cannot take ownership of 1 object(s) in phase "resources" because they are owned by another controller or already exist.
     """
     And ClusterObjectSet "${COS_NAME}" reports phase "resources" with status ObjectCollision
-    And ClusterObjectSet "${COS_NAME}" reports phase "resources" object ConfigMap/shared-cm with diagnostic ObjectCollision
+    And ClusterObjectSet "${COS_NAME}" reports phase "resources" object ConfigMap/shared-cm with ownership Colliding
     And resource "configmap/shared-cm" matches
       """
       data:
