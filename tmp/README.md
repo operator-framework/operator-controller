@@ -53,10 +53,13 @@ necessarily that the capability is gone from the product.
   `{total,present,synced,superseded,colliding}`; `ready` and the health counts
   (`healthyObjects`, `unhealthyObjects`) are removed.
 - `status.observedPhases` replaced by `status.phases`: pinned `contentDigest`,
-  lifecycle `status` (no separate phase-level `reason`), and sparse per-object
-  `diagnostics` categorized by reason; object entries are identified by
-  apiVersion, kind, name, and namespace, matching the spec's object
-  references.
+  lifecycle `status` (no separate phase-level `reason`), and `objectDetails`
+  entries reporting per-object facts: `object` (group, version, kind,
+  namespace, name), `probeResults` (not-passing results keyed by probe type,
+  each with a `False`/`Unknown` status and messages), `ownership`
+  (`Colliding`/`Superseded`), and `deletion` (`AwaitingDeletion`); at least one
+  fact is set per entry. Superseded objects are listed even when their probes
+  pass. The revision `Ready` condition is derived from the phase statuses.
 - `spec.lifecycleState` documentation updated to assign archival responsibility:
   the owning ClusterObjectDeployment decides when to archive older revisions (on
   recorded rollout completion), the ClusterObjectSet controller tears down a
