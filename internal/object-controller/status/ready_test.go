@@ -67,6 +67,23 @@ func TestDeriveReadyCondition(t *testing.T) {
 			want: ReadyOutcome{Reason: ocv1.ClusterObjectSetReasonObjectsNotReady, Message: "1 object(s) are not yet ready."},
 		},
 		{
+			name: "superseded objects without failing probes are not counted as not ready",
+			phases: []ocv1.ObservedPhase{{Name: "a", Status: ocv1.PhaseStatusStabilizing, ObjectDetails: []ocv1.ObjectStatus{
+				cmEntry("cm-1", superseded),
+				cmEntry("cm-2", failingProbe("not ready")),
+			}}},
+			want: ReadyOutcome{Reason: ocv1.ClusterObjectSetReasonObjectsNotReady, Message: "1 object(s) are not yet ready."},
+		},
+		{
+			name: "only colliding objects are counted in the collision message",
+			phases: []ocv1.ObservedPhase{{Name: "b", Status: ocv1.PhaseStatusObjectCollision, ObjectDetails: []ocv1.ObjectStatus{
+				cmEntry("cm-1", colliding),
+				cmEntry("cm-2", colliding),
+				cmEntry("cm-3", superseded),
+			}}},
+			want: ReadyOutcome{Reason: ocv1.ClusterObjectSetReasonObjectCollision, Message: collisionMsgPhaseB, Retry: true},
+		},
+		{
 			name:   "pending phase without details reports the generic not-ready message",
 			phases: []ocv1.ObservedPhase{{Name: "a", Status: ocv1.PhaseStatusPending}},
 			want:   ReadyOutcome{Reason: ocv1.ClusterObjectSetReasonObjectsNotReady, Message: "Objects are not yet ready."},
