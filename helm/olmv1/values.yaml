@@ -10,7 +10,12 @@ options:
       image: quay.io/operator-framework/object-controller:devel
       replicas: 1
       extraArguments: []
+      logVerbosity: ""
       podAnnotations: {}
+    metricsTLS:
+      # Enable HTTPS metrics using the object-controller-cert Secret.
+      # A cert-manager install enables HTTPS metrics automatically.
+      enabled: false
     service:
       annotations: {}
     podDisruptionBudget:
@@ -22,6 +27,12 @@ options:
       image: quay.io/operator-framework/operator-controller:devel
       replicas: 1
       extraArguments: []
+      extraEnv: []
+      # Additional arguments and mounts for externally supplied TLS, used when cert-manager is disabled.
+      externalTLS:
+        extraArguments: []
+        volumeMounts: []
+        volumes: []
       podAnnotations: {}
     service:
       annotations: {}
@@ -43,6 +54,12 @@ options:
       image: quay.io/operator-framework/catalogd:devel
       replicas: 1
       extraArguments: []
+      extraEnv: []
+      # Additional arguments and mounts for externally supplied TLS, used when cert-manager is disabled.
+      externalTLS:
+        extraArguments: []
+        volumeMounts: []
+        volumes: []
       podAnnotations: {}
     service:
       annotations: {}

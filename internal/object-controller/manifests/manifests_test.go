@@ -11,6 +11,9 @@ import (
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/engine"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -174,6 +177,49 @@ namespaces:
 				require.Contains(t, metadata, key)
 				require.Equal(t, value, metadata[key], key)
 			}
+		})
+	}
+}
+
+func TestObjectControllerMetricsTLS(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		options string
+		wantTLS bool
+	}{
+		{name: "disabled", options: "  objectController: {enabled: true}"},
+		{name: "existing Secret", options: "  objectController: {enabled: true, metricsTLS: {enabled: true}}", wantTLS: true},
+		{name: "cert-manager", options: "  objectController: {enabled: true}\n  certManager: {enabled: true}", wantTLS: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rendered, err := renderChart(t, "options:\n  featureSet: experimental\n"+tc.options)
+			require.NoError(t, err)
+			var deployment appsv1.Deployment
+			require.NoError(t, yaml.Unmarshal([]byte(rendered["olmv1/templates/deployment-olmv1-system-object-controller-controller-manager.yml"]), &deployment))
+			var policy networkingv1.NetworkPolicy
+			require.NoError(t, yaml.Unmarshal([]byte(rendered["olmv1/templates/networkpolicy/networkpolicy-olmv1-system-object-controller-controller-manager.yml"]), &policy))
+
+			pod := deployment.Spec.Template.Spec
+			require.Len(t, pod.Containers, 1)
+			manager := pod.Containers[0]
+			if !tc.wantTLS {
+				require.NotContains(t, manager.Args, "--metrics-bind-address=:8443")
+				require.Empty(t, pod.Volumes)
+				require.Empty(t, manager.VolumeMounts)
+				require.Empty(t, policy.Spec.Ingress)
+				return
+			}
+			require.Subset(t, manager.Args, []string{"--metrics-bind-address=:8443", "--tls-cert=/var/certs/tls.crt", "--tls-key=/var/certs/tls.key"})
+			require.Equal(t, []corev1.VolumeMount{{Name: "object-controller-certs", MountPath: "/var/certs", ReadOnly: true}}, manager.VolumeMounts)
+			require.Equal(t, []corev1.Volume{{
+				Name: "object-controller-certs",
+				VolumeSource: corev1.VolumeSource{
+					Secret: &corev1.SecretVolumeSource{SecretName: "object-controller-cert"},
+				},
+			}}, pod.Volumes)
+			require.Equal(t, []networkingv1.NetworkPolicyIngressRule{{
+				Ports: []networkingv1.NetworkPolicyPort{{Port: ptr.To(intstr.FromInt(8443)), Protocol: ptr.To(corev1.ProtocolTCP)}},
+			}}, policy.Spec.Ingress)
 		})
 	}
 }

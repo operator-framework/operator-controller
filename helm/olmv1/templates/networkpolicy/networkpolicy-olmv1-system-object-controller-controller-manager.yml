@@ -12,7 +12,7 @@ metadata:
 spec:
   egress:
     - {}
-  {{- if or .Values.options.certManager.enabled .Values.options.openshift.enabled }}
+  {{- if or .Values.options.certManager.enabled .Values.options.objectController.metricsTLS.enabled }}
   ingress:
     - ports:
         - port: 8443
