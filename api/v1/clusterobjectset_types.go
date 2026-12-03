@@ -741,22 +741,22 @@ type ObjectCounts struct {
 // ObjectStatus reports observed facts about an object with current problems or
 // notable ownership. The object may be missing or controlled by a conflicting
 // owner; it is not necessarily managed by this ClusterObjectSet. At least one of
-// probes, ownership, or deletion is set.
-// +kubebuilder:validation:XValidation:rule="has(self.probes) || has(self.ownership) || has(self.deletion)",message="at least one of probes, ownership, or deletion must be set"
+// probeResults, ownership, or deletion is set.
+// +kubebuilder:validation:XValidation:rule="has(self.probeResults) || has(self.ownership) || has(self.deletion)",message="at least one of probeResults, ownership, or deletion must be set"
 type ObjectStatus struct {
 	// object identifies the object by group, version, kind, namespace, and name,
 	// matching the declared object manifest.
 	// +required
 	Object ObjectReference `json:"object,omitzero"`
 
-	// probes lists the object's progression probe results that are not passing,
+	// probeResults lists the object's progression probe results that are not passing,
 	// keyed by probe type. Probes of objects in phases that are waiting for an
 	// earlier phase are not reported. At most 8 entries.
 	// +kubebuilder:validation:MaxItems=8
 	// +listType=map
 	// +listMapKey=type
 	// +optional
-	Probes []ObjectProbeStatus `json:"probes,omitempty"`
+	ProbeResults []ObjectProbeResult `json:"probeResults,omitempty"`
 
 	// ownership reports when this ClusterObjectSet does not control the object:
 	//   - Colliding: the object exists but this ClusterObjectSet cannot take
@@ -818,8 +818,8 @@ type ObjectReference struct {
 	Name string `json:"name,omitempty"`
 }
 
-// ObjectProbeStatus reports a progression probe result that is not passing.
-type ObjectProbeStatus struct {
+// ObjectProbeResult reports a progression probe result that is not passing.
+type ObjectProbeResult struct {
 	// type is the probe type, for example "Progress", the aggregate of the
 	// ClusterObjectSet's progression probes that apply to the object.
 	// +required
@@ -832,7 +832,7 @@ type ObjectProbeStatus struct {
 	//   - Unknown: the probe result could not be determined, for example because
 	//     the object's status has not yet been reported or is outdated.
 	// +required
-	Status ObjectProbeResult `json:"status,omitempty"`
+	Status ObjectProbeResultStatus `json:"status,omitempty"`
 
 	// messages provides bounded human-readable explanations of the result.
 	// Consumers must not parse these messages. Messages describe an aggregate
@@ -845,15 +845,15 @@ type ObjectProbeStatus struct {
 	Messages []string `json:"messages,omitempty"`
 }
 
-// ObjectProbeResult is the result of a progression probe that is not passing.
+// ObjectProbeResultStatus is the status of a progression probe result that is not passing.
 // +kubebuilder:validation:Enum=False;Unknown
-type ObjectProbeResult string
+type ObjectProbeResultStatus string
 
 const (
-	// ObjectProbeResultFalse indicates the probe evaluated to false.
-	ObjectProbeResultFalse ObjectProbeResult = "False"
-	// ObjectProbeResultUnknown indicates the probe result could not be determined.
-	ObjectProbeResultUnknown ObjectProbeResult = "Unknown"
+	// ObjectProbeResultStatusFalse indicates the probe evaluated to false.
+	ObjectProbeResultStatusFalse ObjectProbeResultStatus = "False"
+	// ObjectProbeResultStatusUnknown indicates the probe result could not be determined.
+	ObjectProbeResultStatusUnknown ObjectProbeResultStatus = "Unknown"
 )
 
 // ObjectOwnership describes why a ClusterObjectSet does not control an object.

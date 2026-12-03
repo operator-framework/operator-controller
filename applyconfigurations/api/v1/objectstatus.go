@@ -28,15 +28,15 @@ import (
 // ObjectStatus reports observed facts about an object with current problems or
 // notable ownership. The object may be missing or controlled by a conflicting
 // owner; it is not necessarily managed by this ClusterObjectSet. At least one of
-// probes, ownership, or deletion is set.
+// probeResults, ownership, or deletion is set.
 type ObjectStatusApplyConfiguration struct {
 	// object identifies the object by group, version, kind, namespace, and name,
 	// matching the declared object manifest.
 	Object *ObjectReferenceApplyConfiguration `json:"object,omitempty"`
-	// probes lists the object's progression probe results that are not passing,
+	// probeResults lists the object's progression probe results that are not passing,
 	// keyed by probe type. Probes of objects in phases that are waiting for an
 	// earlier phase are not reported. At most 8 entries.
-	Probes []ObjectProbeStatusApplyConfiguration `json:"probes,omitempty"`
+	ProbeResults []ObjectProbeResultApplyConfiguration `json:"probeResults,omitempty"`
 	// ownership reports when this ClusterObjectSet does not control the object:
 	// - Colliding: the object exists but this ClusterObjectSet cannot take
 	// ownership of it under the configured collision protection policy.
@@ -67,15 +67,15 @@ func (b *ObjectStatusApplyConfiguration) WithObject(value *ObjectReferenceApplyC
 	return b
 }
 
-// WithProbes adds the given value to the Probes field in the declarative configuration
+// WithProbeResults adds the given value to the ProbeResults field in the declarative configuration
 // and returns the receiver, so that objects can be build by chaining "With" function invocations.
-// If called multiple times, values provided by each call will be appended to the Probes field.
-func (b *ObjectStatusApplyConfiguration) WithProbes(values ...*ObjectProbeStatusApplyConfiguration) *ObjectStatusApplyConfiguration {
+// If called multiple times, values provided by each call will be appended to the ProbeResults field.
+func (b *ObjectStatusApplyConfiguration) WithProbeResults(values ...*ObjectProbeResultApplyConfiguration) *ObjectStatusApplyConfiguration {
 	for i := range values {
 		if values[i] == nil {
-			panic("nil value passed to WithProbes")
+			panic("nil value passed to WithProbeResults")
 		}
-		b.Probes = append(b.Probes, *values[i])
+		b.ProbeResults = append(b.ProbeResults, *values[i])
 	}
 	return b
 }

@@ -49,12 +49,12 @@ func awaitingDeletion(o *ocv1.ObjectStatus) { o.Deletion = ocv1.ObjectDeletionAw
 
 func failingProbe(msgs ...string) func(*ocv1.ObjectStatus) {
 	return func(o *ocv1.ObjectStatus) {
-		o.Probes = append(o.Probes, ocv1.ObjectProbeStatus{Type: boxcuttertypes.ProgressProbeType, Status: ocv1.ObjectProbeResultFalse, Messages: msgs})
+		o.ProbeResults = append(o.ProbeResults, ocv1.ObjectProbeResult{Type: boxcuttertypes.ProgressProbeType, Status: ocv1.ObjectProbeResultStatusFalse, Messages: msgs})
 	}
 }
 
 func unknownProbe(o *ocv1.ObjectStatus) {
-	o.Probes = append(o.Probes, ocv1.ObjectProbeStatus{Type: boxcuttertypes.ProgressProbeType, Status: ocv1.ObjectProbeResultUnknown})
+	o.ProbeResults = append(o.ProbeResults, ocv1.ObjectProbeResult{Type: boxcuttertypes.ProgressProbeType, Status: ocv1.ObjectProbeResultStatusUnknown})
 }
 
 func TestUpdateObservedPhasesForReconcile_StatusAndDetails(t *testing.T) {

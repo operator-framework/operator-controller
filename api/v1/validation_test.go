@@ -434,9 +434,9 @@ func TestClusterObjectSetObservedPhaseValidation(t *testing.T) {
 			name:    "entry with probes and ownership is valid",
 			cosName: "cos-phase-valid-1",
 			phase: withEntry(ObjectStatus{
-				Object:    cmRef(),
-				Probes:    []ObjectProbeStatus{{Type: "Progress", Status: ObjectProbeResultFalse, Messages: []string{"m"}}},
-				Ownership: ObjectOwnershipSuperseded,
+				Object:       cmRef(),
+				ProbeResults: []ObjectProbeResult{{Type: "Progress", Status: ObjectProbeResultStatusFalse, Messages: []string{"m"}}},
+				Ownership:    ObjectOwnershipSuperseded,
 			}),
 		},
 		{
@@ -456,24 +456,24 @@ func TestClusterObjectSetObservedPhaseValidation(t *testing.T) {
 			wantInvalid: "Unsupported value",
 		},
 		{
-			name:        "entry without probes, ownership, or deletion is rejected",
+			name:        "entry without probeResults, ownership, or deletion is rejected",
 			cosName:     "cos-phase-empty-1",
 			phase:       withEntry(ObjectStatus{Object: cmRef()}),
-			wantInvalid: "at least one of probes, ownership, or deletion must be set",
+			wantInvalid: "at least one of probeResults, ownership, or deletion must be set",
 		},
 		{
 			name:    "probe types must be unique",
 			cosName: "cos-phase-dupprobe-1",
-			phase: withEntry(ObjectStatus{Object: cmRef(), Probes: []ObjectProbeStatus{
-				{Type: "Progress", Status: ObjectProbeResultFalse},
-				{Type: "Progress", Status: ObjectProbeResultUnknown},
+			phase: withEntry(ObjectStatus{Object: cmRef(), ProbeResults: []ObjectProbeResult{
+				{Type: "Progress", Status: ObjectProbeResultStatusFalse},
+				{Type: "Progress", Status: ObjectProbeResultStatusUnknown},
 			}}),
 			wantInvalid: "Duplicate value",
 		},
 		{
 			name:        "passing probe status is rejected",
 			cosName:     "cos-phase-probetrue-1",
-			phase:       withEntry(ObjectStatus{Object: cmRef(), Probes: []ObjectProbeStatus{{Type: "Progress", Status: ObjectProbeResult("True")}}}),
+			phase:       withEntry(ObjectStatus{Object: cmRef(), ProbeResults: []ObjectProbeResult{{Type: "Progress", Status: ObjectProbeResultStatus("True")}}}),
 			wantInvalid: "Unsupported value",
 		},
 		{

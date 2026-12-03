@@ -483,8 +483,6 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.operator-framework.operator-controller.api.v1.ObjectOwnership
   scalar: string
 - name: com.github.operator-framework.operator-controller.api.v1.ObjectProbeResult
-  scalar: string
-- name: com.github.operator-framework.operator-controller.api.v1.ObjectProbeStatus
   map:
     fields:
     - name: messages
@@ -495,10 +493,12 @@ var schemaYAML = typed.YAMLObject(`types:
           elementRelationship: atomic
     - name: status
       type:
-        namedType: com.github.operator-framework.operator-controller.api.v1.ObjectProbeResult
+        namedType: com.github.operator-framework.operator-controller.api.v1.ObjectProbeResultStatus
     - name: type
       type:
         scalar: string
+- name: com.github.operator-framework.operator-controller.api.v1.ObjectProbeResultStatus
+  scalar: string
 - name: com.github.operator-framework.operator-controller.api.v1.ObjectReference
   map:
     fields:
@@ -541,11 +541,11 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: ownership
       type:
         namedType: com.github.operator-framework.operator-controller.api.v1.ObjectOwnership
-    - name: probes
+    - name: probeResults
       type:
         list:
           elementType:
-            namedType: com.github.operator-framework.operator-controller.api.v1.ObjectProbeStatus
+            namedType: com.github.operator-framework.operator-controller.api.v1.ObjectProbeResult
           elementRelationship: associative
           keys:
           - type

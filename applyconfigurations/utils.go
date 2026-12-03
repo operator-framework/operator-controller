@@ -96,8 +96,8 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &apiv1.ImageSourceApplyConfiguration{}
 	case v1.SchemeGroupVersion.WithKind("ObjectCounts"):
 		return &apiv1.ObjectCountsApplyConfiguration{}
-	case v1.SchemeGroupVersion.WithKind("ObjectProbeStatus"):
-		return &apiv1.ObjectProbeStatusApplyConfiguration{}
+	case v1.SchemeGroupVersion.WithKind("ObjectProbeResult"):
+		return &apiv1.ObjectProbeResultApplyConfiguration{}
 	case v1.SchemeGroupVersion.WithKind("ObjectReference"):
 		return &apiv1.ObjectReferenceApplyConfiguration{}
 	case v1.SchemeGroupVersion.WithKind("ObjectSelector"):

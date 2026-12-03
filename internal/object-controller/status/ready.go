@@ -94,4 +94,4 @@ func countObjects(phase ocv1.ObservedPhase, match func(ocv1.ObjectStatus) bool) 
 
 func isColliding(obj ocv1.ObjectStatus) bool { return obj.Ownership == ocv1.ObjectOwnershipColliding }
 
-func hasFailingProbe(obj ocv1.ObjectStatus) bool { return len(obj.Probes) > 0 }
+func hasFailingProbe(obj ocv1.ObjectStatus) bool { return len(obj.ProbeResults) > 0 }

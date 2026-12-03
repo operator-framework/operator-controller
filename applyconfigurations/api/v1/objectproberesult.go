@@ -22,11 +22,11 @@ import (
 	apiv1 "github.com/operator-framework/operator-controller/api/v1"
 )
 
-// ObjectProbeStatusApplyConfiguration represents a declarative configuration of the ObjectProbeStatus type for use
+// ObjectProbeResultApplyConfiguration represents a declarative configuration of the ObjectProbeResult type for use
 // with apply.
 //
-// ObjectProbeStatus reports a progression probe result that is not passing.
-type ObjectProbeStatusApplyConfiguration struct {
+// ObjectProbeResult reports a progression probe result that is not passing.
+type ObjectProbeResultApplyConfiguration struct {
 	// type is the probe type, for example "Progress", the aggregate of the
 	// ClusterObjectSet's progression probes that apply to the object.
 	Type *string `json:"type,omitempty"`
@@ -34,23 +34,23 @@ type ObjectProbeStatusApplyConfiguration struct {
 	// - False: the probe evaluated to false.
 	// - Unknown: the probe result could not be determined, for example because
 	// the object's status has not yet been reported or is outdated.
-	Status *apiv1.ObjectProbeResult `json:"status,omitempty"`
+	Status *apiv1.ObjectProbeResultStatus `json:"status,omitempty"`
 	// messages provides bounded human-readable explanations of the result.
 	// Consumers must not parse these messages. Messages describe an aggregate
 	// result; their number is not the number of failed assertions.
 	Messages []string `json:"messages,omitempty"`
 }
 
-// ObjectProbeStatusApplyConfiguration constructs a declarative configuration of the ObjectProbeStatus type for use with
+// ObjectProbeResultApplyConfiguration constructs a declarative configuration of the ObjectProbeResult type for use with
 // apply.
-func ObjectProbeStatus() *ObjectProbeStatusApplyConfiguration {
-	return &ObjectProbeStatusApplyConfiguration{}
+func ObjectProbeResult() *ObjectProbeResultApplyConfiguration {
+	return &ObjectProbeResultApplyConfiguration{}
 }
 
 // WithType sets the Type field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the Type field is set to the value of the last call.
-func (b *ObjectProbeStatusApplyConfiguration) WithType(value string) *ObjectProbeStatusApplyConfiguration {
+func (b *ObjectProbeResultApplyConfiguration) WithType(value string) *ObjectProbeResultApplyConfiguration {
 	b.Type = &value
 	return b
 }
@@ -58,7 +58,7 @@ func (b *ObjectProbeStatusApplyConfiguration) WithType(value string) *ObjectProb
 // WithStatus sets the Status field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the Status field is set to the value of the last call.
-func (b *ObjectProbeStatusApplyConfiguration) WithStatus(value apiv1.ObjectProbeResult) *ObjectProbeStatusApplyConfiguration {
+func (b *ObjectProbeResultApplyConfiguration) WithStatus(value apiv1.ObjectProbeResultStatus) *ObjectProbeResultApplyConfiguration {
 	b.Status = &value
 	return b
 }
@@ -66,7 +66,7 @@ func (b *ObjectProbeStatusApplyConfiguration) WithStatus(value apiv1.ObjectProbe
 // WithMessages adds the given value to the Messages field in the declarative configuration
 // and returns the receiver, so that objects can be build by chaining "With" function invocations.
 // If called multiple times, values provided by each call will be appended to the Messages field.
-func (b *ObjectProbeStatusApplyConfiguration) WithMessages(values ...string) *ObjectProbeStatusApplyConfiguration {
+func (b *ObjectProbeResultApplyConfiguration) WithMessages(values ...string) *ObjectProbeResultApplyConfiguration {
 	for i := range values {
 		b.Messages = append(b.Messages, values[i])
 	}

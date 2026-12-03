@@ -849,7 +849,7 @@ spec:
                           ObjectStatus reports observed facts about an object with current problems or
                           notable ownership. The object may be missing or controlled by a conflicting
                           owner; it is not necessarily managed by this ClusterObjectSet. At least one of
-                          probes, ownership, or deletion is set.
+                          probeResults, ownership, or deletion is set.
                         properties:
                           deletion:
                             description: |-
@@ -943,13 +943,13 @@ spec:
                             - Colliding
                             - Superseded
                             type: string
-                          probes:
+                          probeResults:
                             description: |-
-                              probes lists the object's progression probe results that are not passing,
+                              probeResults lists the object's progression probe results that are not passing,
                               keyed by probe type. Probes of objects in phases that are waiting for an
                               earlier phase are not reported. At most 8 entries.
                             items:
-                              description: ObjectProbeStatus reports a progression
+                              description: ObjectProbeResult reports a progression
                                 probe result that is not passing.
                               properties:
                                 messages:
@@ -994,9 +994,9 @@ spec:
                         - object
                         type: object
                         x-kubernetes-validations:
-                        - message: at least one of probes, ownership, or deletion
+                        - message: at least one of probeResults, ownership, or deletion
                             must be set
-                          rule: has(self.probes) || has(self.ownership) || has(self.deletion)
+                          rule: has(self.probeResults) || has(self.ownership) || has(self.deletion)
                       maxItems: 50
                       type: array
                       x-kubernetes-list-type: atomic

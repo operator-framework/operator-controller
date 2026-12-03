@@ -259,7 +259,7 @@ func progressionProbePasses(obj machinery.ObjectResult) bool {
 	return !ok || result.Status == types.ProbeStatusTrue
 }
 
-// maxProbeMessages is the maximum number of messages in an ObjectProbeStatus.
+// maxProbeMessages is the maximum number of messages in an ObjectProbeResult.
 const maxProbeMessages = 18
 
 // objectEntry returns obj's objectDetails entry and true when obj has at least one
@@ -278,16 +278,16 @@ func objectEntry(obj machinery.ObjectResult, includeProbes bool) (ocv1.ObjectSta
 	if includeProbes {
 		probes := obj.ProbeResults()
 		for _, probeType := range slices.Sorted(maps.Keys(probes)) {
-			var status ocv1.ObjectProbeResult
+			var status ocv1.ObjectProbeResultStatus
 			switch result := probes[probeType]; result.Status {
 			case types.ProbeStatusFalse:
-				status = ocv1.ObjectProbeResultFalse
+				status = ocv1.ObjectProbeResultStatusFalse
 			case types.ProbeStatusUnknown:
-				status = ocv1.ObjectProbeResultUnknown
+				status = ocv1.ObjectProbeResultStatusUnknown
 			default:
 				continue
 			}
-			entry.Probes = append(entry.Probes, ocv1.ObjectProbeStatus{
+			entry.ProbeResults = append(entry.ProbeResults, ocv1.ObjectProbeResult{
 				Type:     probeType,
 				Status:   status,
 				Messages: boundedMessages(probes[probeType].Messages),
@@ -295,7 +295,7 @@ func objectEntry(obj machinery.ObjectResult, includeProbes bool) (ocv1.ObjectSta
 		}
 	}
 
-	if entry.Ownership == "" && len(entry.Probes) == 0 {
+	if entry.Ownership == "" && len(entry.ProbeResults) == 0 {
 		return ocv1.ObjectStatus{}, false
 	}
 	o := obj.Object()

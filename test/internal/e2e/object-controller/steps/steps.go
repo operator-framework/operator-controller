@@ -327,8 +327,8 @@ func ClusterObjectSetReportsPhaseObjectOwnership(ctx context.Context, cosName, p
 // result of the given status. Polls with timeout.
 func ClusterObjectSetReportsPhaseObjectProbe(ctx context.Context, cosName, phaseName, kind, objName, probeStatus string) error {
 	phaseObjectMatches(ctx, cosName, phaseName, kind, objName, func(obj ocv1.ObjectStatus) bool {
-		for _, probe := range obj.Probes {
-			if probe.Status == ocv1.ObjectProbeResult(probeStatus) {
+		for _, probe := range obj.ProbeResults {
+			if probe.Status == ocv1.ObjectProbeResultStatus(probeStatus) {
 				return true
 			}
 		}

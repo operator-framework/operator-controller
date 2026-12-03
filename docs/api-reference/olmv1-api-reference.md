@@ -712,27 +712,9 @@ _Appears in:_
 
 #### ObjectProbeResult
 
-_Underlying type:_ _string_
-
-ObjectProbeResult is the result of a progression probe that is not passing.
-
-_Validation:_
-- Enum: [False Unknown]
-
-_Appears in:_
-- [ObjectProbeStatus](#objectprobestatus)
-
-| Field | Description |
-| --- | --- |
-| `False` | ObjectProbeResultFalse indicates the probe evaluated to false.<br /> |
-| `Unknown` | ObjectProbeResultUnknown indicates the probe result could not be determined.<br /> |
 
 
-#### ObjectProbeStatus
-
-
-
-ObjectProbeStatus reports a progression probe result that is not passing.
+ObjectProbeResult reports a progression probe result that is not passing.
 
 
 
@@ -742,8 +724,26 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `type` _string_ | type is the probe type, for example "Progress", the aggregate of the<br />ClusterObjectSet's progression probes that apply to the object. |  | MaxLength: 63 <br />MinLength: 1 <br />Required: \{\} <br /> |
-| `status` _[ObjectProbeResult](#objectproberesult)_ | status is the probe result:<br />  - False: the probe evaluated to false.<br />  - Unknown: the probe result could not be determined, for example because<br />    the object's status has not yet been reported or is outdated. |  | Enum: [False Unknown] <br />Required: \{\} <br /> |
+| `status` _[ObjectProbeResultStatus](#objectproberesultstatus)_ | status is the probe result:<br />  - False: the probe evaluated to false.<br />  - Unknown: the probe result could not be determined, for example because<br />    the object's status has not yet been reported or is outdated. |  | Enum: [False Unknown] <br />Required: \{\} <br /> |
 | `messages` _string array_ | messages provides bounded human-readable explanations of the result.<br />Consumers must not parse these messages. Messages describe an aggregate<br />result; their number is not the number of failed assertions. |  | MaxItems: 18 <br />items:MaxLength: 1024 <br />items:MinLength: 1 <br />Optional: \{\} <br /> |
+
+
+#### ObjectProbeResultStatus
+
+_Underlying type:_ _string_
+
+ObjectProbeResultStatus is the status of a progression probe result that is not passing.
+
+_Validation:_
+- Enum: [False Unknown]
+
+_Appears in:_
+- [ObjectProbeResult](#objectproberesult)
+
+| Field | Description |
+| --- | --- |
+| `False` | ObjectProbeResultStatusFalse indicates the probe evaluated to false.<br /> |
+| `Unknown` | ObjectProbeResultStatusUnknown indicates the probe result could not be determined.<br /> |
 
 
 #### ObjectReference

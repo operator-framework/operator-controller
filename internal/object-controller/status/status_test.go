@@ -408,7 +408,7 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 		require.Len(t, cos.Status.ObservedPhases[0].ObjectDetails, 2)
 		for _, entry := range cos.Status.ObservedPhases[0].ObjectDetails {
 			assert.Equal(t, ocv1.ObjectOwnershipSuperseded, entry.Ownership)
-			assert.Empty(t, entry.Probes)
+			assert.Empty(t, entry.ProbeResults)
 		}
 	})
 
