@@ -35,14 +35,7 @@ rules:
       - get
       - patch
       - update
-  {{- if .Values.options.openshift.enabled }}
-  - apiGroups:
-      - security.openshift.io
-    resources:
-      - securitycontextconstraints
-    resourceNames:
-      - privileged
-    verbs:
-      - use
+  {{- with .Values.options.catalogd.rbac.extraRules }}
+  {{- toYamlPretty . | nindent 2 }}
   {{- end }}
 {{- end }}

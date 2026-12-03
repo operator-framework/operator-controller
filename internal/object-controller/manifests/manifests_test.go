@@ -15,6 +15,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	policyv1 "k8s.io/api/policy/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/yaml"
@@ -41,10 +42,9 @@ func TestObjectControllerManifests(t *testing.T) {
 		{name: "standalone with inactive conflicting Boxcutter gate", values: `options: {featureSet: experimental, objectController: {enabled: true}, operatorController: {enabled: false, features: {enabled: [BoxcutterRuntime], disabled: [BoxcutterRuntime]}}, catalogd: {enabled: false}}`, wantObjectController: true},
 		{name: "standalone with cert-manager", values: `options: {featureSet: experimental, objectController: {enabled: true}, operatorController: {enabled: false}, catalogd: {enabled: false}, certManager: {enabled: true}}`, wantObjectController: true},
 		{name: "explicitly disabled", values: `options: {featureSet: experimental, objectController: {enabled: false}}`, wantOperatorController: true, wantCatalogd: true},
-		{name: "downstream default", values: `options: {openshift: {enabled: true}, catalogd: {enabled: false}}`, wantOperatorController: true},
-		{name: "downstream experimental with Helm", values: `options: {featureSet: experimental, openshift: {enabled: true}, catalogd: {enabled: false}, operatorController: {features: {enabled: [WebhookProviderOpenshiftServiceCA], disabled: [BoxcutterRuntime]}}}`, wantOperatorController: true},
-		{name: "downstream experimental with Boxcutter", values: `options: {featureSet: experimental, openshift: {enabled: true}, catalogd: {enabled: false}, operatorController: {features: {enabled: [BoxcutterRuntime], disabled: []}}}`, wantObjectController: true, wantOperatorController: true},
-		{name: "downstream standalone", values: `options: {featureSet: experimental, openshift: {enabled: true}, objectController: {enabled: true}, operatorController: {enabled: false}, catalogd: {enabled: false}}`, wantObjectController: true},
+		{name: "operator-controller only", values: `options: {catalogd: {enabled: false}}`, wantOperatorController: true},
+		{name: "operator-controller with Helm", values: `options: {featureSet: experimental, catalogd: {enabled: false}, operatorController: {features: {enabled: [WebhookProviderOpenshiftServiceCA], disabled: [BoxcutterRuntime]}}}`, wantOperatorController: true},
+		{name: "operator-controller with Boxcutter", values: `options: {featureSet: experimental, catalogd: {enabled: false}, operatorController: {features: {enabled: [BoxcutterRuntime], disabled: []}}}`, wantObjectController: true, wantOperatorController: true},
 		{name: "catalogd only", values: `options: {featureSet: experimental, operatorController: {enabled: false, features: {enabled: [BoxcutterRuntime]}}}`, wantCatalogd: true},
 		{name: "standard cannot enable experimental API", values: `options: {objectController: {enabled: true}}`, wantErr: "objectController requires options.featureSet=experimental"},
 	} {
@@ -181,6 +181,34 @@ namespaces:
 	}
 }
 
+func TestCatalogdExtraRBACRules(t *testing.T) {
+	rendered, err := renderChart(t, `options:
+  catalogd:
+    rbac:
+      extraRules:
+        - apiGroups: [example.com]
+          resources: [configurations]
+          resourceNames: [example]
+          verbs: [get]
+`)
+	require.NoError(t, err)
+
+	var role rbacv1.ClusterRole
+	require.NoError(t, yaml.Unmarshal([]byte(rendered["olmv1/templates/rbac/clusterrole-catalogd-manager-role.yml"]), &role))
+	require.Equal(t, "catalogd-manager-role", role.Name)
+	require.Contains(t, role.Rules, rbacv1.PolicyRule{
+		APIGroups: []string{"olm.operatorframework.io"},
+		Resources: []string{"clustercatalogs/status"},
+		Verbs:     []string{"get", "patch", "update"},
+	})
+	require.Contains(t, role.Rules, rbacv1.PolicyRule{
+		APIGroups:     []string{"example.com"},
+		Resources:     []string{"configurations"},
+		ResourceNames: []string{"example"},
+		Verbs:         []string{"get"},
+	})
+}
+
 func TestObjectControllerMetricsTLS(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -242,7 +270,6 @@ func TestObjectControllerEnabledWithoutOperatorController(t *testing.T) {
 			require.NoError(t, err)
 			values, err := chartutil.ReadValues([]byte(tc.values))
 			require.NoError(t, err)
-			values["options"].(map[string]interface{})["openshift"] = map[string]interface{}{"enabled": false}
 			var helpers *chart.File
 			for _, template := range ch.Templates {
 				if template.Name == "templates/_helpers.tpl" {

@@ -65,6 +65,9 @@ options:
       annotations: {}
     webhook:
       annotations: {}
+    rbac:
+      # Additional policy rules appended to the catalogd ClusterRole.
+      extraRules: []
     features:
       enabled: []
       disabled:
@@ -80,10 +83,6 @@ options:
     enabled: false
   tilt:
     enabled: false
-  openshift:
-    enabled: false
-    catalogs:
-      version: v4.20
   # This can be one of: standard or experimental
   featureSet: standard
 # The set of namespaces
