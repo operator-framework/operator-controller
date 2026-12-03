@@ -54,8 +54,8 @@ necessarily that the capability is gone from the product.
   (`healthyObjects`, `unhealthyObjects`) are removed.
 - `status.observedPhases` replaced by `status.phases`: pinned `contentDigest`,
   lifecycle `status` (no separate phase-level `reason`), and `objectDetails`
-  entries reporting per-object facts: `object` (group, version, kind,
-  namespace, name), `probeResults` (not-passing results keyed by probe type,
+  entries reporting per-object facts: `object` (apiVersion, kind, namespace,
+  name, matching the spec's object references), `probeResults` (not-passing results keyed by probe type,
   each with a `False`/`Unknown` status and messages), `ownership`
   (`Colliding`/`Superseded`), and `deletion` (`AwaitingDeletion`); at least one
   fact is set per entry. Superseded objects are listed even when their probes
