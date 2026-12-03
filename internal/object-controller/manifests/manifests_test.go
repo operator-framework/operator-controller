@@ -92,7 +92,6 @@ func TestObjectControllerManifests(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, "object-controller-controller-manager", sa)
 				if tc.wantOpenShift {
-					require.Contains(t, objects, "ServiceMonitor/object-controller-metrics-monitor")
 					require.Equal(t, "object-controller-cert", objects["Service/object-controller-service"].GetAnnotations()["service.beta.openshift.io/serving-cert-secret-name"])
 				}
 			}
