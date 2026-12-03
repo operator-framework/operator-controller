@@ -245,8 +245,7 @@ func validateConfigWithSchema(configBytes []byte, schema map[string]any, install
 // formatSchemaError converts JSON schema validation errors into user-friendly messages.
 // If multiple validation errors exist, it combines them into a single error message.
 func formatSchemaError(err error) error {
-	ve := &jsonschema.ValidationError{}
-	ok := errors.As(err, &ve)
+	ve, ok := errors.AsType[*jsonschema.ValidationError](err)
 	if !ok {
 		// Not a ValidationError, return as-is
 		// Caller (UnmarshalConfig) will add "invalid configuration:" prefix
@@ -401,8 +400,7 @@ func buildFieldPath(location string) string {
 
 // formatUnmarshalError makes YAML/JSON parsing errors easier to understand.
 func formatUnmarshalError(err error) error {
-	var typeErr *json.UnmarshalTypeError
-	if errors.As(err, &typeErr) {
+	if typeErr, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
 		if typeErr.Field == "" {
 			return errors.New("input is not a valid JSON object")
 		}

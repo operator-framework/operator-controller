@@ -256,8 +256,7 @@ func Scenario(ctx context.Context) *World {
 }
 
 func stderrOutput(err error) string {
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) && exitErr != nil {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr != nil {
 		return string(exitErr.Stderr)
 	}
 	return ""

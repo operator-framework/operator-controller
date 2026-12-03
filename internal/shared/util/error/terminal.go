@@ -50,8 +50,7 @@ func ExtractTerminalReason(err error) (string, bool) {
 	}
 	// Unwrap the reconcile.TerminalError wrapper first
 	unwrapped := errors.Unwrap(err)
-	var terr *terminalErrorWithReason
-	if errors.As(unwrapped, &terr) {
+	if terr, ok := errors.AsType[*terminalErrorWithReason](unwrapped); ok {
 		return terr.reason, true
 	}
 	return "", false

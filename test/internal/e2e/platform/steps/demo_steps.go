@@ -47,8 +47,7 @@ func bash(ctx context.Context, script string) (string, error) {
 
 	if err != nil {
 		shared.Log().V(1).Info("Failed to run", "command", script, "stderr", stderr, "error", err)
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			exitErr.Stderr = stderrBuf.Bytes()
 		}
 	}

@@ -65,8 +65,7 @@ func LogDockerCertificates(path string, log logr.Logger) {
 // * false if no CertificateVerificationError is found
 func LogCertificateVerificationError(err error, log logr.Logger) bool {
 	for err != nil {
-		var cvErr *tls.CertificateVerificationError
-		if errors.As(err, &cvErr) {
+		if cvErr, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
 			n := 1
 			for _, cert := range cvErr.UnverifiedCertificates {
 				log.Error(err, "unverified cert", "n", n, "subject", cert.Subject, "issuer", cert.Issuer, "DNSNames", cert.DNSNames, "serial", cert.SerialNumber)

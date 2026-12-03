@@ -240,8 +240,7 @@ func K8sClient(ctx context.Context, args ...string) (string, error) {
 		logger.V(1).Info("Failed to run", "command", strings.Join(cmd.Args, " "), "stderr", stderrStr, "error", err)
 		// Inject stderr into ExitError so stderrOutput() can extract it.
 		// cmd.Run() with explicit cmd.Stderr does not populate ExitError.Stderr.
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			exitErr.Stderr = []byte(stderrStr)
 		}
 	}
@@ -270,8 +269,7 @@ func K8sCLIWithInput(ctx context.Context, yaml string, args ...string) (string, 
 	stderrStr := stderrBuf.String()
 
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			exitErr.Stderr = []byte(stderrStr)
 		}
 	}
