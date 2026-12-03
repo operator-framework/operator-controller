@@ -49,7 +49,7 @@ func DeriveReadyCondition(phases []ocv1.ObservedPhase) ReadyOutcome {
 				Reason: ocv1.ClusterObjectSetReasonObjectCollision,
 				Message: fmt.Sprintf("Cannot take ownership of %d object(s) in phase %q because they are owned by another controller or already exist. "+
 					"Remove the conflicting owner or object, or create a new ClusterObjectSet with a more permissive collisionProtection setting.",
-					countObjectsWithDiagnostic(phase, ocv1.ObjectDiagnosticReasonObjectCollision), phase.Name),
+					countObjects(phase, isColliding), phase.Name),
 				Retry: true,
 			}
 		}
@@ -72,7 +72,7 @@ func DeriveReadyCondition(phases []ocv1.ObservedPhase) ReadyOutcome {
 
 	var notReady int
 	for _, phase := range phases {
-		notReady += countObjectsWithDiagnostic(phase, ocv1.ObjectDiagnosticReasonProgressionProbeFailed, ocv1.ObjectDiagnosticReasonProgressionProbeUnknown)
+		notReady += countObjects(phase, hasFailingProbe)
 	}
 	msg := "Objects are not yet ready."
 	if notReady > 0 {
@@ -81,14 +81,17 @@ func DeriveReadyCondition(phases []ocv1.ObservedPhase) ReadyOutcome {
 	return ReadyOutcome{Reason: ocv1.ClusterObjectSetReasonObjectsNotReady, Message: msg}
 }
 
-// countObjectsWithDiagnostic counts the phase's objectDetails entries carrying
-// a diagnostic with any of the given reasons.
-func countObjectsWithDiagnostic(phase ocv1.ObservedPhase, reasons ...string) int {
+// countObjects counts the phase's objectDetails entries matching match.
+func countObjects(phase ocv1.ObservedPhase, match func(ocv1.ObjectStatus) bool) int {
 	var n int
 	for _, obj := range phase.ObjectDetails {
-		if slices.ContainsFunc(obj.Diagnostics, func(d ocv1.ObjectDiagnostic) bool { return slices.Contains(reasons, d.Reason) }) {
+		if match(obj) {
 			n++
 		}
 	}
 	return n
 }
+
+func isColliding(obj ocv1.ObjectStatus) bool { return obj.Ownership == ocv1.ObjectOwnershipColliding }
+
+func hasFailingProbe(obj ocv1.ObjectStatus) bool { return len(obj.Probes) > 0 }

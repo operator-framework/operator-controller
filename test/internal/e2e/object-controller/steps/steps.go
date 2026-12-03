@@ -38,7 +38,8 @@ func RegisterSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" keeps later phase resources absent for "([^"]+)":$`, ClusterObjectSetKeepsLaterPhaseResourcesAbsent)
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" has observed phase "([^"]+)" with a non-empty digest$`, ClusterObjectSetHasObservedPhase)
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" reports phase "([^"]+)" with status ([[:alnum:]]+)$`, ClusterObjectSetReportsPhaseStatus)
-	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" reports phase "([^"]+)" object ([[:alnum:]]+)/(\S+) with diagnostic ([[:alnum:]]+)$`, ClusterObjectSetReportsPhaseObjectDiagnostic)
+	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" reports phase "([^"]+)" object ([[:alnum:]]+)/(\S+) with ownership ([[:alnum:]]+)$`, ClusterObjectSetReportsPhaseObjectOwnership)
+	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" reports phase "([^"]+)" object ([[:alnum:]]+)/(\S+) with a (False|Unknown) probe$`, ClusterObjectSetReportsPhaseObjectProbe)
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" is archived$`, ClusterObjectSetIsArchived)
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" is eventually deleted$`, ClusterObjectSetIsEventuallyDeleted)
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" reports aggregate object counts: total=(\d+), present=(\d+), synced=(\d+), ready=(\d+)$`, ClusterObjectSetHasAggregateObjectCounts)
@@ -297,20 +298,38 @@ func ClusterObjectSetReportsPhaseStatus(ctx context.Context, cosName, phaseName,
 	return nil
 }
 
-// ClusterObjectSetReportsPhaseObjectDiagnostic waits for the named phase of the
-// ClusterObjectSet to report an objectDetails entry for the object with the given
-// kind and name carrying a diagnostic with the given reason. Polls with timeout.
-func ClusterObjectSetReportsPhaseObjectDiagnostic(ctx context.Context, cosName, phaseName, kind, objName, reason string) error {
+// phaseObjectMatches polls the named phase of the ClusterObjectSet until its
+// objectDetails entry for the object with the given kind and name satisfies match.
+func phaseObjectMatches(ctx context.Context, cosName, phaseName, kind, objName string, match func(ocv1.ObjectStatus) bool) {
 	objName = shared.SubstituteScenarioVars(objName, shared.Scenario(ctx))
 	observedPhaseMatches(ctx, cosName, phaseName, func(phase ocv1.ObservedPhase) bool {
 		for _, obj := range phase.ObjectDetails {
-			if obj.Kind != kind || obj.Name != objName {
-				continue
+			if obj.Object.Kind == kind && obj.Object.Name == objName {
+				return match(obj)
 			}
-			for _, d := range obj.Diagnostics {
-				if d.Reason == reason {
-					return true
-				}
+		}
+		return false
+	})
+}
+
+// ClusterObjectSetReportsPhaseObjectOwnership waits for the named phase of the
+// ClusterObjectSet to report the object with the given kind and name with the
+// given ownership. Polls with timeout.
+func ClusterObjectSetReportsPhaseObjectOwnership(ctx context.Context, cosName, phaseName, kind, objName, ownership string) error {
+	phaseObjectMatches(ctx, cosName, phaseName, kind, objName, func(obj ocv1.ObjectStatus) bool {
+		return obj.Ownership == ocv1.ObjectOwnership(ownership)
+	})
+	return nil
+}
+
+// ClusterObjectSetReportsPhaseObjectProbe waits for the named phase of the
+// ClusterObjectSet to report the object with the given kind and name with a probe
+// result of the given status. Polls with timeout.
+func ClusterObjectSetReportsPhaseObjectProbe(ctx context.Context, cosName, phaseName, kind, objName, probeStatus string) error {
+	phaseObjectMatches(ctx, cosName, phaseName, kind, objName, func(obj ocv1.ObjectStatus) bool {
+		for _, probe := range obj.Probes {
+			if probe.Status == ocv1.ObjectProbeResult(probeStatus) {
+				return true
 			}
 		}
 		return false

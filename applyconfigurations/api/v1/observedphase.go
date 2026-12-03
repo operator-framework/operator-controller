@@ -78,14 +78,13 @@ type ObservedPhaseApplyConfiguration struct {
 	// reported or last changed. Changes to message alone do not update this
 	// timestamp.
 	LastTransitionTime *metav1.Time `json:"lastTransitionTime,omitempty"`
-	// objectDetails contains sparse current diagnostics, not a full object
-	// inventory. Include failed or unknown progression probes, ownership
-	// collisions (including independently actionable collisions in paused phases),
-	// and objects awaiting deletion in the active teardown phase. Superseded
-	// objects remain eligible for probe diagnostics when they block progression.
-	// Omit objects with no reportable diagnostics, expected pending work in paused
-	// phases, and copies of phase-wide failures. Entries are removed when their
-	// diagnostics resolve.
+	// objectDetails reports per-object facts for objects with current problems or
+	// notable ownership; it is not a full object inventory. An object is listed
+	// when it has progression probes that are not passing (objects in phases that
+	// are waiting for an earlier phase excluded), when this ClusterObjectSet cannot
+	// take ownership of it (including in phases that are waiting), when it has been
+	// adopted by a newer ClusterObjectSet, or when it awaits deletion in the active
+	// teardown phase. Entries are removed when those facts no longer apply.
 	// At most 50 entries, matching the maximum number of objects per phase.
 	ObjectDetails []ObjectStatusApplyConfiguration `json:"objectDetails,omitempty"`
 }

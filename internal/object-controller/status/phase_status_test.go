@@ -35,8 +35,26 @@ func probeUnknown() boxcuttertypes.ProbeResultContainer {
 	return boxcuttertypes.ProbeResultContainer{boxcuttertypes.ProgressProbeType: {Status: boxcuttertypes.ProbeStatusUnknown}}
 }
 
-func cmDetail(name string, diags ...ocv1.ObjectDiagnostic) ocv1.ObjectStatus {
-	return ocv1.ObjectStatus{APIVersion: "v1", Kind: "ConfigMap", Namespace: "ns", Name: name, Diagnostics: diags}
+func cmEntry(name string, mods ...func(*ocv1.ObjectStatus)) ocv1.ObjectStatus {
+	entry := ocv1.ObjectStatus{Object: ocv1.ObjectReference{Version: "v1", Kind: "ConfigMap", Namespace: "ns", Name: name}}
+	for _, mod := range mods {
+		mod(&entry)
+	}
+	return entry
+}
+
+func colliding(o *ocv1.ObjectStatus)        { o.Ownership = ocv1.ObjectOwnershipColliding }
+func superseded(o *ocv1.ObjectStatus)       { o.Ownership = ocv1.ObjectOwnershipSuperseded }
+func awaitingDeletion(o *ocv1.ObjectStatus) { o.Deletion = ocv1.ObjectDeletionAwaitingDeletion }
+
+func failingProbe(msgs ...string) func(*ocv1.ObjectStatus) {
+	return func(o *ocv1.ObjectStatus) {
+		o.Probes = append(o.Probes, ocv1.ObjectProbeStatus{Type: boxcuttertypes.ProgressProbeType, Status: ocv1.ObjectProbeResultFalse, Messages: msgs})
+	}
+}
+
+func unknownProbe(o *ocv1.ObjectStatus) {
+	o.Probes = append(o.Probes, ocv1.ObjectProbeStatus{Type: boxcuttertypes.ProgressProbeType, Status: ocv1.ObjectProbeResultUnknown})
 }
 
 func TestUpdateObservedPhasesForReconcile_StatusAndDetails(t *testing.T) {
@@ -56,7 +74,7 @@ func TestUpdateObservedPhasesForReconcile_StatusAndDetails(t *testing.T) {
 		wantDetails [][]ocv1.ObjectStatus
 	}{
 		{
-			name:  "collision in an unpaused phase reports ObjectCollision with a collision diagnostic",
+			name:  "collision in an unpaused phase reports ObjectCollision and lists the object as colliding",
 			prior: []ocv1.ObservedPhase{{Name: "p1"}},
 			phases: []machinery.PhaseResult{
 				&fakePhaseResult{name: "p1", objects: []machinery.ObjectResult{
@@ -66,23 +84,7 @@ func TestUpdateObservedPhasesForReconcile_StatusAndDetails(t *testing.T) {
 			},
 			wantStatus: []ocv1.PhaseStatus{ocv1.PhaseStatusObjectCollision},
 			wantDetails: [][]ocv1.ObjectStatus{{
-				cmDetail("cm-b", ocv1.ObjectDiagnostic{Reason: ocv1.ObjectDiagnosticReasonObjectCollision, Messages: []string{"object ownership collision"}}),
-			}},
-		},
-		{
-			name:  "collision diagnostic names the conflicting owner when known",
-			prior: []ocv1.ObservedPhase{{Name: "p1"}},
-			phases: []machinery.PhaseResult{
-				&fakePhaseResult{name: "p1", objects: []machinery.ObjectResult{
-					&fakeCollisionResult{
-						fakeObjectResult: fakeObjectResult{obj: testConfigMap("cm-b")},
-						owner:            &metav1.OwnerReference{Kind: "Deployment", Name: "other"},
-					},
-				}},
-			},
-			wantStatus: []ocv1.PhaseStatus{ocv1.PhaseStatusObjectCollision},
-			wantDetails: [][]ocv1.ObjectStatus{{
-				cmDetail("cm-b", ocv1.ObjectDiagnostic{Reason: ocv1.ObjectDiagnosticReasonObjectCollision, Messages: []string{`object ownership collision with Deployment "other"`}}),
+				cmEntry("cm-b", colliding),
 			}},
 		},
 		{
@@ -98,12 +100,12 @@ func TestUpdateObservedPhasesForReconcile_StatusAndDetails(t *testing.T) {
 			},
 			wantStatus: []ocv1.PhaseStatus{ocv1.PhaseStatusStabilizing, ocv1.PhaseStatusObjectCollision},
 			wantDetails: [][]ocv1.ObjectStatus{
-				{cmDetail("cm-a", ocv1.ObjectDiagnostic{Reason: ocv1.ObjectDiagnosticReasonProgressionProbeFailed, Messages: []string{"not ready"}})},
-				{cmDetail("cm-b", ocv1.ObjectDiagnostic{Reason: ocv1.ObjectDiagnosticReasonObjectCollision, Messages: []string{"object ownership collision"}})},
+				{cmEntry("cm-a", failingProbe("not ready"))},
+				{cmEntry("cm-b", colliding)},
 			},
 		},
 		{
-			name:  "one object adopted by a newer revision reports Superseded",
+			name:  "one object adopted by a newer revision reports Superseded and lists it as superseded",
 			prior: []ocv1.ObservedPhase{{Name: "p1"}},
 			phases: []machinery.PhaseResult{
 				&fakePhaseResult{name: "p1", objects: []machinery.ObjectResult{
@@ -112,10 +114,10 @@ func TestUpdateObservedPhasesForReconcile_StatusAndDetails(t *testing.T) {
 				}},
 			},
 			wantStatus:  []ocv1.PhaseStatus{ocv1.PhaseStatusSuperseded},
-			wantDetails: [][]ocv1.ObjectStatus{nil},
+			wantDetails: [][]ocv1.ObjectStatus{{cmEntry("cm-a", superseded)}},
 		},
 		{
-			name:  "collision takes precedence over a superseded object, which keeps its probe diagnostic",
+			name:  "collision takes precedence over a superseded object, which keeps its failing probe",
 			prior: []ocv1.ObservedPhase{{Name: "p1"}},
 			phases: []machinery.PhaseResult{
 				&fakePhaseResult{name: "p1", objects: []machinery.ObjectResult{
@@ -125,12 +127,12 @@ func TestUpdateObservedPhasesForReconcile_StatusAndDetails(t *testing.T) {
 			},
 			wantStatus: []ocv1.PhaseStatus{ocv1.PhaseStatusObjectCollision},
 			wantDetails: [][]ocv1.ObjectStatus{{
-				cmDetail("cm-a", ocv1.ObjectDiagnostic{Reason: ocv1.ObjectDiagnosticReasonProgressionProbeFailed, Messages: []string{"x"}}),
-				cmDetail("cm-b", ocv1.ObjectDiagnostic{Reason: ocv1.ObjectDiagnosticReasonObjectCollision, Messages: []string{"object ownership collision"}}),
+				cmEntry("cm-a", superseded, failingProbe("x")),
+				cmEntry("cm-b", colliding),
 			}},
 		},
 		{
-			name:  "superseded object with a failing probe keeps its probe diagnostic",
+			name:  "superseded object with a failing probe lists both facts",
 			prior: []ocv1.ObservedPhase{{Name: "p1"}},
 			phases: []machinery.PhaseResult{
 				&fakePhaseResult{name: "p1", objects: []machinery.ObjectResult{
@@ -139,7 +141,7 @@ func TestUpdateObservedPhasesForReconcile_StatusAndDetails(t *testing.T) {
 			},
 			wantStatus: []ocv1.PhaseStatus{ocv1.PhaseStatusSuperseded},
 			wantDetails: [][]ocv1.ObjectStatus{{
-				cmDetail("cm-a", ocv1.ObjectDiagnostic{Reason: ocv1.ObjectDiagnosticReasonProgressionProbeFailed, Messages: []string{"x"}}),
+				cmEntry("cm-a", superseded, failingProbe("x")),
 			}},
 		},
 		{
@@ -176,11 +178,11 @@ func TestUpdateObservedPhasesForReconcile_StatusAndDetails(t *testing.T) {
 			},
 			wantStatus: []ocv1.PhaseStatus{ocv1.PhaseStatusStabilizing},
 			wantDetails: [][]ocv1.ObjectStatus{{
-				cmDetail("cm-a", ocv1.ObjectDiagnostic{Reason: ocv1.ObjectDiagnosticReasonProgressionProbeFailed, Messages: []string{"replicas not ready"}}),
+				cmEntry("cm-a", failingProbe("replicas not ready")),
 			}},
 		},
 		{
-			name:  "unknown probe result without messages reports Stabilizing with an unknown diagnostic",
+			name:  "unknown probe result without messages reports Stabilizing with an unknown probe",
 			prior: []ocv1.ObservedPhase{{Name: "p1"}},
 			phases: []machinery.PhaseResult{
 				&fakePhaseResult{name: "p1", objects: []machinery.ObjectResult{
@@ -189,7 +191,7 @@ func TestUpdateObservedPhasesForReconcile_StatusAndDetails(t *testing.T) {
 			},
 			wantStatus: []ocv1.PhaseStatus{ocv1.PhaseStatusStabilizing},
 			wantDetails: [][]ocv1.ObjectStatus{{
-				cmDetail("cm-a", ocv1.ObjectDiagnostic{Reason: ocv1.ObjectDiagnosticReasonProgressionProbeUnknown}),
+				cmEntry("cm-a", unknownProbe),
 			}},
 		},
 		{
@@ -204,7 +206,7 @@ func TestUpdateObservedPhasesForReconcile_StatusAndDetails(t *testing.T) {
 			wantDetails: [][]ocv1.ObjectStatus{nil},
 		},
 		{
-			name:  "paused object with a failing probe gets no probe diagnostic",
+			name:  "paused object with a failing probe is not listed",
 			prior: []ocv1.ObservedPhase{{Name: "p1"}},
 			phases: []machinery.PhaseResult{
 				&fakePhaseResult{name: "p1", objects: []machinery.ObjectResult{
@@ -224,7 +226,7 @@ func TestUpdateObservedPhasesForReconcile_StatusAndDetails(t *testing.T) {
 			},
 			wantStatus: []ocv1.PhaseStatus{ocv1.PhaseStatusStabilizing},
 			wantDetails: [][]ocv1.ObjectStatus{{
-				cmDetail("cm-a", ocv1.ObjectDiagnostic{Reason: ocv1.ObjectDiagnosticReasonProgressionProbeFailed, Messages: truncatedMessages}),
+				cmEntry("cm-a", failingProbe(truncatedMessages...)),
 			}},
 		},
 		{
@@ -233,7 +235,7 @@ func TestUpdateObservedPhasesForReconcile_StatusAndDetails(t *testing.T) {
 				Name:   "p1",
 				Status: ocv1.PhaseStatus("Reconciling"),
 				ObjectDetails: []ocv1.ObjectStatus{
-					cmDetail("old", ocv1.ObjectDiagnostic{Reason: ocv1.ObjectDiagnosticReasonProgressionProbeFailed}),
+					cmEntry("old", failingProbe()),
 				},
 			}},
 			phases: []machinery.PhaseResult{
@@ -281,7 +283,7 @@ func TestUpdateObservedPhasesForTeardown_Details(t *testing.T) {
 			},
 			wantStatus: []ocv1.PhaseStatus{ocv1.PhaseStatusArchiving},
 			wantDetails: [][]ocv1.ObjectStatus{{
-				cmDetail("cm-a", ocv1.ObjectDiagnostic{Reason: ocv1.ObjectDiagnosticReasonAwaitingDeletion}),
+				cmEntry("cm-a", awaitingDeletion),
 			}},
 		},
 		{
@@ -297,7 +299,7 @@ func TestUpdateObservedPhasesForTeardown_Details(t *testing.T) {
 			wantStatus: []ocv1.PhaseStatus{ocv1.PhaseStatusPending, ocv1.PhaseStatusArchiving},
 			wantDetails: [][]ocv1.ObjectStatus{
 				nil,
-				{cmDetail("cm-b", ocv1.ObjectDiagnostic{Reason: ocv1.ObjectDiagnosticReasonAwaitingDeletion})},
+				{cmEntry("cm-b", awaitingDeletion)},
 			},
 		},
 	} {

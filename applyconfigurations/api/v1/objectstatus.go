@@ -18,31 +18,39 @@ limitations under the License.
 
 package v1
 
+import (
+	apiv1 "github.com/operator-framework/operator-controller/api/v1"
+)
+
 // ObjectStatusApplyConfiguration represents a declarative configuration of the ObjectStatus type for use
 // with apply.
 //
-// ObjectStatus identifies an object with current diagnostics, using the same
-// target identity fields as the declared object manifests, so status entries
-// correlate directly with the declared objects. The object may be missing or
-// controlled by a conflicting owner; it is not necessarily managed.
+// ObjectStatus reports observed facts about an object with current problems or
+// notable ownership. The object may be missing or controlled by a conflicting
+// owner; it is not necessarily managed by this ClusterObjectSet. At least one of
+// probes, ownership, or deletion is set.
 type ObjectStatusApplyConfiguration struct {
-	// apiVersion is the API version of the object, for example "v1" or
-	// "apps/v1". It matches the apiVersion of the declared object manifest.
-	APIVersion *string `json:"apiVersion,omitempty"`
-	// kind is the kind of the object, for example "ConfigMap". It matches the
-	// kind of the declared object manifest.
-	Kind *string `json:"kind,omitempty"`
-	// namespace is the namespace of the object. Omitted for cluster-scoped
-	// resources. At most 63 characters (DNS label max).
-	Namespace *string `json:"namespace,omitempty"`
-	// name is the name of the object. Must be between 1 and 253
-	// characters (DNS subdomain max).
-	Name *string `json:"name,omitempty"`
-	// diagnostics categorizes current object-specific problems. InvalidSpecification
-	// and PreconditionsNotMet are classified at phase level only. Diagnostics are
-	// not an event history or individual assertion results. Messages sharing a
-	// reason are grouped into one entry.
-	Diagnostics []ObjectDiagnosticApplyConfiguration `json:"diagnostics,omitempty"`
+	// object identifies the object by group, version, kind, namespace, and name,
+	// matching the declared object manifest.
+	Object *ObjectReferenceApplyConfiguration `json:"object,omitempty"`
+	// probes lists the object's progression probe results that are not passing,
+	// keyed by probe type. Probes of objects in phases that are waiting for an
+	// earlier phase are not reported. At most 8 entries.
+	Probes []ObjectProbeStatusApplyConfiguration `json:"probes,omitempty"`
+	// ownership reports when this ClusterObjectSet does not control the object:
+	// - Colliding: the object exists but this ClusterObjectSet cannot take
+	// ownership of it under the configured collision protection policy.
+	// - Superseded: the object is controlled by another ClusterObjectSet in the
+	// same group with a higher .spec.revision.
+	//
+	// Omitted when this ClusterObjectSet controls the object.
+	Ownership *apiv1.ObjectOwnership `json:"ownership,omitempty"`
+	// deletion reports the object's teardown state:
+	// - AwaitingDeletion: the object is owned by this ClusterObjectSet, has been
+	// requested for deletion, and is not yet gone from the cluster.
+	//
+	// Omitted when the object is not being torn down.
+	Deletion *apiv1.ObjectDeletion `json:"deletion,omitempty"`
 }
 
 // ObjectStatusApplyConfiguration constructs a declarative configuration of the ObjectStatus type for use with
@@ -51,47 +59,39 @@ func ObjectStatus() *ObjectStatusApplyConfiguration {
 	return &ObjectStatusApplyConfiguration{}
 }
 
-// WithAPIVersion sets the APIVersion field in the declarative configuration to the given value
+// WithObject sets the Object field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the APIVersion field is set to the value of the last call.
-func (b *ObjectStatusApplyConfiguration) WithAPIVersion(value string) *ObjectStatusApplyConfiguration {
-	b.APIVersion = &value
+// If called multiple times, the Object field is set to the value of the last call.
+func (b *ObjectStatusApplyConfiguration) WithObject(value *ObjectReferenceApplyConfiguration) *ObjectStatusApplyConfiguration {
+	b.Object = value
 	return b
 }
 
-// WithKind sets the Kind field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Kind field is set to the value of the last call.
-func (b *ObjectStatusApplyConfiguration) WithKind(value string) *ObjectStatusApplyConfiguration {
-	b.Kind = &value
-	return b
-}
-
-// WithNamespace sets the Namespace field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Namespace field is set to the value of the last call.
-func (b *ObjectStatusApplyConfiguration) WithNamespace(value string) *ObjectStatusApplyConfiguration {
-	b.Namespace = &value
-	return b
-}
-
-// WithName sets the Name field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Name field is set to the value of the last call.
-func (b *ObjectStatusApplyConfiguration) WithName(value string) *ObjectStatusApplyConfiguration {
-	b.Name = &value
-	return b
-}
-
-// WithDiagnostics adds the given value to the Diagnostics field in the declarative configuration
+// WithProbes adds the given value to the Probes field in the declarative configuration
 // and returns the receiver, so that objects can be build by chaining "With" function invocations.
-// If called multiple times, values provided by each call will be appended to the Diagnostics field.
-func (b *ObjectStatusApplyConfiguration) WithDiagnostics(values ...*ObjectDiagnosticApplyConfiguration) *ObjectStatusApplyConfiguration {
+// If called multiple times, values provided by each call will be appended to the Probes field.
+func (b *ObjectStatusApplyConfiguration) WithProbes(values ...*ObjectProbeStatusApplyConfiguration) *ObjectStatusApplyConfiguration {
 	for i := range values {
 		if values[i] == nil {
-			panic("nil value passed to WithDiagnostics")
+			panic("nil value passed to WithProbes")
 		}
-		b.Diagnostics = append(b.Diagnostics, *values[i])
+		b.Probes = append(b.Probes, *values[i])
 	}
+	return b
+}
+
+// WithOwnership sets the Ownership field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Ownership field is set to the value of the last call.
+func (b *ObjectStatusApplyConfiguration) WithOwnership(value apiv1.ObjectOwnership) *ObjectStatusApplyConfiguration {
+	b.Ownership = &value
+	return b
+}
+
+// WithDeletion sets the Deletion field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Deletion field is set to the value of the last call.
+func (b *ObjectStatusApplyConfiguration) WithDeletion(value apiv1.ObjectDeletion) *ObjectStatusApplyConfiguration {
+	b.Deletion = &value
 	return b
 }

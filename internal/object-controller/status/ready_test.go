@@ -9,12 +9,8 @@ import (
 )
 
 func TestDeriveReadyCondition(t *testing.T) {
-	collidingDetail := func(name string) ocv1.ObjectStatus {
-		return cmDetail(name, ocv1.ObjectDiagnostic{Reason: ocv1.ObjectDiagnosticReasonObjectCollision})
-	}
-	probeFailedDetail := func(name string) ocv1.ObjectStatus {
-		return cmDetail(name, ocv1.ObjectDiagnostic{Reason: ocv1.ObjectDiagnosticReasonProgressionProbeFailed})
-	}
+	collidingDetail := func(name string) ocv1.ObjectStatus { return cmEntry(name, colliding) }
+	probeFailedDetail := func(name string) ocv1.ObjectStatus { return cmEntry(name, failingProbe()) }
 	const collisionMsgPhaseB = "Cannot take ownership of 2 object(s) in phase \"b\" because they are owned by another controller or already exist. Remove the conflicting owner or object, or create a new ClusterObjectSet with a more permissive collisionProtection setting."
 	const collisionMsgPhaseA = "Cannot take ownership of 1 object(s) in phase \"a\" because they are owned by another controller or already exist. Remove the conflicting owner or object, or create a new ClusterObjectSet with a more permissive collisionProtection setting."
 

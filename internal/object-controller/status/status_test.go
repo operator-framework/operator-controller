@@ -390,7 +390,7 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 		assert.Empty(t, cos.Status.ObservedPhases[0].ObjectDetails)
 	})
 
-	t.Run("Superseded phase has no objectDetails", func(t *testing.T) {
+	t.Run("Superseded phase lists its superseded objects", func(t *testing.T) {
 		cos := cosWithPhaseObjects(struct {
 			name    string
 			objects int
@@ -405,7 +405,11 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 		}
 		UpdateObservedPhasesForReconcile(&cos, result, now)
 		assert.Equal(t, ocv1.PhaseStatusSuperseded, cos.Status.ObservedPhases[0].Status)
-		assert.Empty(t, cos.Status.ObservedPhases[0].ObjectDetails)
+		require.Len(t, cos.Status.ObservedPhases[0].ObjectDetails, 2)
+		for _, entry := range cos.Status.ObservedPhases[0].ObjectDetails {
+			assert.Equal(t, ocv1.ObjectOwnershipSuperseded, entry.Ownership)
+			assert.Empty(t, entry.Probes)
+		}
 	})
 
 	t.Run("Stabilizing phase populates objectDetails", func(t *testing.T) {
@@ -497,11 +501,8 @@ func TestUpdateObservedPhasesForTeardown(t *testing.T) {
 		UpdateObservedPhasesForTeardown(&cos, result, now)
 		require.Len(t, cos.Status.ObservedPhases[0].ObjectDetails, 1)
 		detail := cos.Status.ObservedPhases[0].ObjectDetails[0]
-		assert.Equal(t, "v1", detail.APIVersion)
-		assert.Equal(t, "ConfigMap", detail.Kind)
-		assert.Equal(t, "default", detail.Namespace)
-		assert.Equal(t, "my-cm", detail.Name)
-		assert.Equal(t, []ocv1.ObjectDiagnostic{{Reason: ocv1.ObjectDiagnosticReasonAwaitingDeletion}}, detail.Diagnostics)
+		assert.Equal(t, ocv1.ObjectReference{Version: "v1", Kind: "ConfigMap", Namespace: "default", Name: "my-cm"}, detail.Object)
+		assert.Equal(t, ocv1.ObjectDeletionAwaitingDeletion, detail.Deletion)
 	})
 
 	t.Run("gone phase gets Archived status with message", func(t *testing.T) {

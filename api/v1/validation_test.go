@@ -417,14 +417,11 @@ func TestClusterObjectSetDigestImmutable(t *testing.T) {
 func TestClusterObjectSetObservedPhaseValidation(t *testing.T) {
 	c := newClient(t)
 
-	validDetail := func() ObjectStatus {
-		return ObjectStatus{
-			APIVersion:  "apps/v1",
-			Kind:        "Deployment",
-			Namespace:   "ns",
-			Name:        "d",
-			Diagnostics: []ObjectDiagnostic{{Reason: ObjectDiagnosticReasonProgressionProbeFailed, Messages: []string{"m"}}},
-		}
+	cmRef := func() ObjectReference {
+		return ObjectReference{Version: "v1", Kind: "ConfigMap", Namespace: "ns", Name: "cm"}
+	}
+	withEntry := func(entry ObjectStatus) ObservedPhase {
+		return ObservedPhase{Status: PhaseStatusStabilizing, ObjectDetails: []ObjectStatus{entry}}
 	}
 
 	for _, tc := range []struct {
@@ -434,9 +431,18 @@ func TestClusterObjectSetObservedPhaseValidation(t *testing.T) {
 		wantInvalid string
 	}{
 		{
-			name:    "objectDetails with diagnostics is valid",
+			name:    "entry with probes and ownership is valid",
 			cosName: "cos-phase-valid-1",
-			phase:   ObservedPhase{Status: PhaseStatusStabilizing, ObjectDetails: []ObjectStatus{validDetail()}},
+			phase: withEntry(ObjectStatus{
+				Object:    cmRef(),
+				Probes:    []ObjectProbeStatus{{Type: "Progress", Status: ObjectProbeResultFalse, Messages: []string{"m"}}},
+				Ownership: ObjectOwnershipSuperseded,
+			}),
+		},
+		{
+			name:    "entry awaiting deletion is valid",
+			cosName: "cos-phase-deletion-1",
+			phase:   withEntry(ObjectStatus{Object: cmRef(), Deletion: ObjectDeletionAwaitingDeletion}),
 		},
 		{
 			name:    "ObjectCollision status is valid",
@@ -450,43 +456,48 @@ func TestClusterObjectSetObservedPhaseValidation(t *testing.T) {
 			wantInvalid: "Unsupported value",
 		},
 		{
-			name:    "objectDetails entry requires diagnostics",
-			cosName: "cos-phase-nodiag-1",
-			phase: ObservedPhase{Status: PhaseStatusStabilizing, ObjectDetails: []ObjectStatus{
-				{APIVersion: "apps/v1", Kind: "Deployment", Name: "d"},
-			}},
-			wantInvalid: "diagnostics",
+			name:        "entry without probes, ownership, or deletion is rejected",
+			cosName:     "cos-phase-empty-1",
+			phase:       withEntry(ObjectStatus{Object: cmRef()}),
+			wantInvalid: "at least one of probes, ownership, or deletion must be set",
 		},
 		{
-			name:    "diagnostics reasons must be unique",
-			cosName: "cos-phase-dupdiag-1",
-			phase: ObservedPhase{Status: PhaseStatusStabilizing, ObjectDetails: []ObjectStatus{{
-				APIVersion: "apps/v1", Kind: "Deployment", Name: "d",
-				Diagnostics: []ObjectDiagnostic{
-					{Reason: ObjectDiagnosticReasonProgressionProbeFailed},
-					{Reason: ObjectDiagnosticReasonProgressionProbeFailed},
-				},
-			}}},
+			name:    "probe types must be unique",
+			cosName: "cos-phase-dupprobe-1",
+			phase: withEntry(ObjectStatus{Object: cmRef(), Probes: []ObjectProbeStatus{
+				{Type: "Progress", Status: ObjectProbeResultFalse},
+				{Type: "Progress", Status: ObjectProbeResultUnknown},
+			}}),
 			wantInvalid: "Duplicate value",
 		},
 		{
-			name:    "apiVersion must be a version or group/version",
-			cosName: "cos-phase-badapiversion-1",
-			phase: ObservedPhase{Status: PhaseStatusStabilizing, ObjectDetails: []ObjectStatus{func() ObjectStatus {
-				d := validDetail()
-				d.APIVersion = "Apps/V1"
-				return d
-			}()}},
-			wantInvalid: "apiVersion must be a version or group/version",
+			name:        "passing probe status is rejected",
+			cosName:     "cos-phase-probetrue-1",
+			phase:       withEntry(ObjectStatus{Object: cmRef(), Probes: []ObjectProbeStatus{{Type: "Progress", Status: ObjectProbeResult("True")}}}),
+			wantInvalid: "Unsupported value",
 		},
 		{
-			name:    "kind is required",
+			name:        "unknown ownership is rejected",
+			cosName:     "cos-phase-badownership-1",
+			phase:       withEntry(ObjectStatus{Object: cmRef(), Ownership: ObjectOwnership("Owned")}),
+			wantInvalid: "Unsupported value",
+		},
+		{
+			name:    "object version is required",
+			cosName: "cos-phase-noversion-1",
+			phase: withEntry(ObjectStatus{
+				Object:    ObjectReference{Kind: "ConfigMap", Namespace: "ns", Name: "cm"},
+				Ownership: ObjectOwnershipColliding,
+			}),
+			wantInvalid: "version: Required value",
+		},
+		{
+			name:    "object kind is required",
 			cosName: "cos-phase-nokind-1",
-			phase: ObservedPhase{Status: PhaseStatusStabilizing, ObjectDetails: []ObjectStatus{func() ObjectStatus {
-				d := validDetail()
-				d.Kind = ""
-				return d
-			}()}},
+			phase: withEntry(ObjectStatus{
+				Object:    ObjectReference{Version: "v1", Namespace: "ns", Name: "cm"},
+				Ownership: ObjectOwnershipColliding,
+			}),
 			wantInvalid: "kind: Required value",
 		},
 	} {

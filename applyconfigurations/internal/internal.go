@@ -478,7 +478,13 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: total
       type:
         scalar: numeric
-- name: com.github.operator-framework.operator-controller.api.v1.ObjectDiagnostic
+- name: com.github.operator-framework.operator-controller.api.v1.ObjectDeletion
+  scalar: string
+- name: com.github.operator-framework.operator-controller.api.v1.ObjectOwnership
+  scalar: string
+- name: com.github.operator-framework.operator-controller.api.v1.ObjectProbeResult
+  scalar: string
+- name: com.github.operator-framework.operator-controller.api.v1.ObjectProbeStatus
   map:
     fields:
     - name: messages
@@ -487,7 +493,28 @@ var schemaYAML = typed.YAMLObject(`types:
           elementType:
             scalar: string
           elementRelationship: atomic
-    - name: reason
+    - name: status
+      type:
+        namedType: com.github.operator-framework.operator-controller.api.v1.ObjectProbeResult
+    - name: type
+      type:
+        scalar: string
+- name: com.github.operator-framework.operator-controller.api.v1.ObjectReference
+  map:
+    fields:
+    - name: group
+      type:
+        scalar: string
+    - name: kind
+      type:
+        scalar: string
+    - name: name
+      type:
+        scalar: string
+    - name: namespace
+      type:
+        scalar: string
+    - name: version
       type:
         scalar: string
 - name: com.github.operator-framework.operator-controller.api.v1.ObjectSelector
@@ -505,26 +532,23 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.operator-framework.operator-controller.api.v1.ObjectStatus
   map:
     fields:
-    - name: apiVersion
+    - name: deletion
       type:
-        scalar: string
-    - name: diagnostics
+        namedType: com.github.operator-framework.operator-controller.api.v1.ObjectDeletion
+    - name: object
+      type:
+        namedType: com.github.operator-framework.operator-controller.api.v1.ObjectReference
+    - name: ownership
+      type:
+        namedType: com.github.operator-framework.operator-controller.api.v1.ObjectOwnership
+    - name: probes
       type:
         list:
           elementType:
-            namedType: com.github.operator-framework.operator-controller.api.v1.ObjectDiagnostic
+            namedType: com.github.operator-framework.operator-controller.api.v1.ObjectProbeStatus
           elementRelationship: associative
           keys:
-          - reason
-    - name: kind
-      type:
-        scalar: string
-    - name: name
-      type:
-        scalar: string
-    - name: namespace
-      type:
-        scalar: string
+          - type
 - name: com.github.operator-framework.operator-controller.api.v1.ObjectType
   scalar: string
 - name: com.github.operator-framework.operator-controller.api.v1.ObservedPhase

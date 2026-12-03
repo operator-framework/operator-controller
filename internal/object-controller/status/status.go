@@ -1,7 +1,6 @@
 package status
 
 import (
-	"fmt"
 	"maps"
 	"slices"
 
@@ -138,7 +137,7 @@ func UpdateObservedPhasesForReconcile(objSet *ocv1.ClusterObjectSet, rres machin
 
 			// Probe results of paused objects describe expected pending work; only
 			// collisions are actionable while a phase is paused.
-			if details, ok := objectDiagnostics(pobj, !pobj.IsPaused()); ok {
+			if details, ok := objectEntry(pobj, !pobj.IsPaused()); ok {
 				observedPhase.ObjectDetails = append(observedPhase.ObjectDetails, details)
 			}
 		}
@@ -200,11 +199,8 @@ func UpdateObservedPhasesForTeardown(objSet *ocv1.ClusterObjectSet, tres machine
 			// Only the active teardown phase lists its objects awaiting deletion.
 			for _, ref := range pres.Waiting() {
 				observedPhase.ObjectDetails = append(observedPhase.ObjectDetails, ocv1.ObjectStatus{
-					APIVersion:  schema.GroupVersion{Group: ref.Group, Version: ref.Version}.String(),
-					Kind:        ref.Kind,
-					Namespace:   ref.Namespace,
-					Name:        ref.Name,
-					Diagnostics: []ocv1.ObjectDiagnostic{{Reason: ocv1.ObjectDiagnosticReasonAwaitingDeletion}},
+					Object:   objectReference(ref.GroupVersionKind, ref.Namespace, ref.Name),
+					Deletion: ocv1.ObjectDeletionAwaitingDeletion,
 				})
 			}
 		} else if slices.Contains(tres.GetGonePhaseNames(), pres.GetName()) {
@@ -263,81 +259,73 @@ func progressionProbePasses(obj machinery.ObjectResult) bool {
 	return !ok || result.Status == types.ProbeStatusTrue
 }
 
-// conflictingOwnerReporter is implemented by collision results that know the
-// object's conflicting owner (machinery.ObjectResultCollision).
-type conflictingOwnerReporter interface {
-	ConflictingOwner() (*metav1.OwnerReference, bool)
-}
+// maxProbeMessages is the maximum number of messages in an ObjectProbeStatus.
+const maxProbeMessages = 18
 
-// maxDiagnosticMessages is the maximum number of messages in an ObjectDiagnostic.
-const maxDiagnosticMessages = 18
+// objectEntry returns obj's objectDetails entry and true when obj has at least one
+// reportable fact: an ownership it does not hold (Colliding or Superseded), or
+// (when includeProbes is set) a progression probe result that is False or Unknown.
+func objectEntry(obj machinery.ObjectResult, includeProbes bool) (ocv1.ObjectStatus, bool) {
+	var entry ocv1.ObjectStatus
 
-// objectDiagnostics returns obj's status entry and true when obj has at least one
-// reportable diagnostic: an ownership collision, or (when includeProbes is set) a
-// progression probe result that is False or Unknown.
-func objectDiagnostics(obj machinery.ObjectResult, includeProbes bool) (ocv1.ObjectStatus, bool) {
-	var diagnostics []ocv1.ObjectDiagnostic
-
-	if obj.Action() == machinery.ActionCollision {
-		msg := "object ownership collision"
-		if reporter, ok := obj.(conflictingOwnerReporter); ok {
-			if owner, hasOwner := reporter.ConflictingOwner(); hasOwner {
-				msg = fmt.Sprintf("%s with %s %q", msg, owner.Kind, owner.Name)
-			}
-		}
-		diagnostics = append(diagnostics, newDiagnostic(ocv1.ObjectDiagnosticReasonObjectCollision, []string{msg}))
+	switch obj.Action() {
+	case machinery.ActionCollision:
+		entry.Ownership = ocv1.ObjectOwnershipColliding
+	case machinery.ActionProgressed:
+		entry.Ownership = ocv1.ObjectOwnershipSuperseded
 	}
 
 	if includeProbes {
-		var (
-			failed, unknown       []string
-			hasFailed, hasUnknown bool
-		)
 		probes := obj.ProbeResults()
 		for _, probeType := range slices.Sorted(maps.Keys(probes)) {
+			var status ocv1.ObjectProbeResult
 			switch result := probes[probeType]; result.Status {
 			case types.ProbeStatusFalse:
-				hasFailed = true
-				failed = append(failed, result.Messages...)
+				status = ocv1.ObjectProbeResultFalse
 			case types.ProbeStatusUnknown:
-				hasUnknown = true
-				unknown = append(unknown, result.Messages...)
+				status = ocv1.ObjectProbeResultUnknown
+			default:
+				continue
 			}
-		}
-		if hasFailed {
-			diagnostics = append(diagnostics, newDiagnostic(ocv1.ObjectDiagnosticReasonProgressionProbeFailed, failed))
-		}
-		if hasUnknown {
-			diagnostics = append(diagnostics, newDiagnostic(ocv1.ObjectDiagnosticReasonProgressionProbeUnknown, unknown))
+			entry.Probes = append(entry.Probes, ocv1.ObjectProbeStatus{
+				Type:     probeType,
+				Status:   status,
+				Messages: boundedMessages(probes[probeType].Messages),
+			})
 		}
 	}
 
-	if len(diagnostics) == 0 {
+	if entry.Ownership == "" && len(entry.Probes) == 0 {
 		return ocv1.ObjectStatus{}, false
 	}
 	o := obj.Object()
-	gvk := o.GetObjectKind().GroupVersionKind()
-	return ocv1.ObjectStatus{
-		APIVersion:  gvk.GroupVersion().String(),
-		Kind:        gvk.Kind,
-		Namespace:   o.GetNamespace(),
-		Name:        o.GetName(),
-		Diagnostics: diagnostics,
-	}, true
+	entry.Object = objectReference(o.GetObjectKind().GroupVersionKind(), o.GetNamespace(), o.GetName())
+	return entry, true
 }
 
-// newDiagnostic returns a diagnostic with messages truncated to the API limits:
-// each message to maxMessageLength runes, and at most maxDiagnosticMessages
-// messages, the last noting that others were removed.
-func newDiagnostic(reason string, messages []string) ocv1.ObjectDiagnostic {
+// objectReference returns the objectDetails identity of an object.
+func objectReference(gvk schema.GroupVersionKind, namespace, name string) ocv1.ObjectReference {
+	return ocv1.ObjectReference{
+		Group:     gvk.Group,
+		Version:   gvk.Version,
+		Kind:      gvk.Kind,
+		Namespace: namespace,
+		Name:      name,
+	}
+}
+
+// boundedMessages truncates messages to the API limits: each message to
+// maxMessageLength runes, and at most maxProbeMessages messages, the last
+// noting that others were removed.
+func boundedMessages(messages []string) []string {
 	var out []string
 	for _, m := range messages {
 		out = append(out, truncateMessage(m))
 	}
-	if len(out) > maxDiagnosticMessages {
-		out = append(out[:maxDiagnosticMessages-1], "additional messages were removed for size constraints")
+	if len(out) > maxProbeMessages {
+		out = append(out[:maxProbeMessages-1], "additional messages were removed for size constraints")
 	}
-	return ocv1.ObjectDiagnostic{Reason: reason, Messages: out}
+	return out
 }
 
 // isRecoverablePhaseValidation reports whether a PhaseValidationError represents a

@@ -675,12 +675,64 @@ _Appears in:_
 
 
 
-#### ObjectDiagnostic
+#### ObjectDeletion
+
+_Underlying type:_ _string_
+
+ObjectDeletion describes an object's teardown state.
+
+_Validation:_
+- Enum: [AwaitingDeletion]
+
+_Appears in:_
+- [ObjectStatus](#objectstatus)
+
+| Field | Description |
+| --- | --- |
+| `AwaitingDeletion` | ObjectDeletionAwaitingDeletion indicates the object is owned by the<br />ClusterObjectSet, has been requested for deletion, and is not yet gone.<br /> |
+
+
+#### ObjectOwnership
+
+_Underlying type:_ _string_
+
+ObjectOwnership describes why a ClusterObjectSet does not control an object.
+
+_Validation:_
+- Enum: [Colliding Superseded]
+
+_Appears in:_
+- [ObjectStatus](#objectstatus)
+
+| Field | Description |
+| --- | --- |
+| `Colliding` | ObjectOwnershipColliding indicates the object exists but the ClusterObjectSet<br />cannot take ownership of it under the configured collision protection policy.<br /> |
+| `Superseded` | ObjectOwnershipSuperseded indicates the object is controlled by another<br />ClusterObjectSet in the same group with a higher .spec.revision.<br /> |
+
+
+#### ObjectProbeResult
+
+_Underlying type:_ _string_
+
+ObjectProbeResult is the result of a progression probe that is not passing.
+
+_Validation:_
+- Enum: [False Unknown]
+
+_Appears in:_
+- [ObjectProbeStatus](#objectprobestatus)
+
+| Field | Description |
+| --- | --- |
+| `False` | ObjectProbeResultFalse indicates the probe evaluated to false.<br /> |
+| `Unknown` | ObjectProbeResultUnknown indicates the probe result could not be determined.<br /> |
+
+
+#### ObjectProbeStatus
 
 
 
-ObjectDiagnostic categorizes an observed object problem without exposing
-implementation-specific actions or claiming individual assertion outcomes.
+ObjectProbeStatus reports a progression probe result that is not passing.
 
 
 
@@ -689,8 +741,29 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `reason` _string_ | reason identifies the diagnostic category:<br />  - ProgressionProbeFailed: the object's aggregate progression probes<br />    evaluated to false.<br />  - ProgressionProbeUnknown: the object's aggregate progression probes<br />    could not be determined, for example because the object's status has<br />    not yet been reported or is outdated.<br />  - ObjectCollision: the object exists but this ClusterObjectSet cannot take<br />    ownership of it under the configured collision protection policy.<br />  - AwaitingDeletion: the object is owned by this ClusterObjectSet, has been<br />    requested for deletion, and is not yet gone from the cluster.<br />Retryability and terminality must not be inferred from the presence of a<br />diagnostic alone. |  | MaxLength: 1024 <br />MinLength: 1 <br />Pattern: `^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$` <br />Required: \{\} <br /> |
-| `messages` _string array_ | messages provides bounded human-readable explanations of this diagnostic.<br />Consumers must not parse these messages. Probe messages describe an aggregate<br />result; their number is not the number of failed assertions. AwaitingDeletion<br />establishes that teardown is incomplete, not necessarily its underlying cause. |  | MaxItems: 18 <br />items:MaxLength: 1024 <br />items:MinLength: 1 <br />Optional: \{\} <br /> |
+| `type` _string_ | type is the probe type, for example "Progress", the aggregate of the<br />ClusterObjectSet's progression probes that apply to the object. |  | MaxLength: 63 <br />MinLength: 1 <br />Required: \{\} <br /> |
+| `status` _[ObjectProbeResult](#objectproberesult)_ | status is the probe result:<br />  - False: the probe evaluated to false.<br />  - Unknown: the probe result could not be determined, for example because<br />    the object's status has not yet been reported or is outdated. |  | Enum: [False Unknown] <br />Required: \{\} <br /> |
+| `messages` _string array_ | messages provides bounded human-readable explanations of the result.<br />Consumers must not parse these messages. Messages describe an aggregate<br />result; their number is not the number of failed assertions. |  | MaxItems: 18 <br />items:MaxLength: 1024 <br />items:MinLength: 1 <br />Optional: \{\} <br /> |
+
+
+#### ObjectReference
+
+
+
+ObjectReference identifies an object by group, version, kind, namespace, and name.
+
+
+
+_Appears in:_
+- [ObjectStatus](#objectstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `group` _string_ | group is the API group of the object, for example "apps". Omitted for<br />objects in the core API group. |  | MaxLength: 253 <br />MinLength: 1 <br />Optional: \{\} <br /> |
+| `version` _string_ | version is the API version of the object, for example "v1". |  | MaxLength: 63 <br />MinLength: 1 <br />Required: \{\} <br /> |
+| `kind` _string_ | kind is the kind of the object, for example "ConfigMap". |  | MaxLength: 63 <br />MinLength: 1 <br />Required: \{\} <br /> |
+| `namespace` _string_ | namespace is the namespace of the object. Omitted for cluster-scoped<br />resources. At most 63 characters (DNS label max). |  | MaxLength: 63 <br />MinLength: 1 <br />Optional: \{\} <br /> |
+| `name` _string_ | name is the name of the object. Must be between 1 and 253<br />characters (DNS subdomain max). |  | MaxLength: 253 <br />MinLength: 1 <br />Required: \{\} <br /> |
 
 
 #### ObjectSelector
