@@ -501,7 +501,7 @@ func TestUpdateObservedPhasesForTeardown(t *testing.T) {
 		UpdateObservedPhasesForTeardown(&cos, result, now)
 		require.Len(t, cos.Status.ObservedPhases[0].ObjectDetails, 1)
 		detail := cos.Status.ObservedPhases[0].ObjectDetails[0]
-		assert.Equal(t, ocv1.ObjectReference{Version: "v1", Kind: "ConfigMap", Namespace: "default", Name: "my-cm"}, detail.Object)
+		assert.Equal(t, ocv1.ObjectReference{APIVersion: "v1", Kind: "ConfigMap", Namespace: "default", Name: "my-cm"}, detail.Object)
 		assert.Equal(t, ocv1.ObjectDeletionAwaitingDeletion, detail.Deletion)
 	})
 

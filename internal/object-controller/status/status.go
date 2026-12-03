@@ -306,11 +306,10 @@ func objectEntry(obj machinery.ObjectResult, includeProbes bool) (ocv1.ObjectSta
 // objectReference returns the objectDetails identity of an object.
 func objectReference(gvk schema.GroupVersionKind, namespace, name string) ocv1.ObjectReference {
 	return ocv1.ObjectReference{
-		Group:     gvk.Group,
-		Version:   gvk.Version,
-		Kind:      gvk.Kind,
-		Namespace: namespace,
-		Name:      name,
+		APIVersion: gvk.GroupVersion().String(),
+		Kind:       gvk.Kind,
+		Namespace:  namespace,
+		Name:       name,
 	}
 }
 

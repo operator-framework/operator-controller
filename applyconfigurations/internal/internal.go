@@ -502,7 +502,7 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.operator-framework.operator-controller.api.v1.ObjectReference
   map:
     fields:
-    - name: group
+    - name: apiVersion
       type:
         scalar: string
     - name: kind
@@ -512,9 +512,6 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         scalar: string
     - name: namespace
-      type:
-        scalar: string
-    - name: version
       type:
         scalar: string
 - name: com.github.operator-framework.operator-controller.api.v1.ObjectSelector

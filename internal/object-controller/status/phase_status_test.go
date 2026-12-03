@@ -9,6 +9,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"pkg.package-operator.run/boxcutter/machinery"
 	boxcuttertypes "pkg.package-operator.run/boxcutter/machinery/types"
 
@@ -36,7 +37,7 @@ func probeUnknown() boxcuttertypes.ProbeResultContainer {
 }
 
 func cmEntry(name string, mods ...func(*ocv1.ObjectStatus)) ocv1.ObjectStatus {
-	entry := ocv1.ObjectStatus{Object: ocv1.ObjectReference{Version: "v1", Kind: "ConfigMap", Namespace: "ns", Name: name}}
+	entry := ocv1.ObjectStatus{Object: ocv1.ObjectReference{APIVersion: "v1", Kind: "ConfigMap", Namespace: "ns", Name: name}}
 	for _, mod := range mods {
 		mod(&entry)
 	}
@@ -312,6 +313,29 @@ func TestUpdateObservedPhasesForTeardown_Details(t *testing.T) {
 				assert.Equal(t, tc.wantStatus[i], phase.Status, "status of phase %q", phase.Name)
 				assert.Equal(t, tc.wantDetails[i], phase.ObjectDetails, "objectDetails of phase %q", phase.Name)
 			}
+		})
+	}
+}
+
+func TestObjectReference(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		gvk  schema.GroupVersionKind
+		want ocv1.ObjectReference
+	}{
+		{
+			name: "core object reports a bare version",
+			gvk:  corev1.SchemeGroupVersion.WithKind("ConfigMap"),
+			want: ocv1.ObjectReference{APIVersion: "v1", Kind: "ConfigMap", Namespace: "ns", Name: "obj"},
+		},
+		{
+			name: "grouped object reports group/version",
+			gvk:  schema.GroupVersionKind{Group: "apps", Version: "v1", Kind: "Deployment"},
+			want: ocv1.ObjectReference{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "ns", Name: "obj"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, objectReference(tc.gvk, "ns", "obj"))
 		})
 	}
 }

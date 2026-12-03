@@ -21,14 +21,14 @@ package v1
 // ObjectReferenceApplyConfiguration represents a declarative configuration of the ObjectReference type for use
 // with apply.
 //
-// ObjectReference identifies an object by group, version, kind, namespace, and name.
+// ObjectReference identifies an object by apiVersion, kind, namespace, and name,
+// matching the target identity fields of the declared object manifests.
 type ObjectReferenceApplyConfiguration struct {
-	// group is the API group of the object, for example "apps". Omitted for
-	// objects in the core API group.
-	Group *string `json:"group,omitempty"`
-	// version is the API version of the object, for example "v1".
-	Version *string `json:"version,omitempty"`
-	// kind is the kind of the object, for example "ConfigMap".
+	// apiVersion is the API version of the object, for example "v1" or
+	// "apps/v1". It matches the apiVersion of the declared object manifest.
+	APIVersion *string `json:"apiVersion,omitempty"`
+	// kind is the kind of the object, for example "ConfigMap". It matches the
+	// kind of the declared object manifest.
 	Kind *string `json:"kind,omitempty"`
 	// namespace is the namespace of the object. Omitted for cluster-scoped
 	// resources. At most 63 characters (DNS label max).
@@ -44,19 +44,11 @@ func ObjectReference() *ObjectReferenceApplyConfiguration {
 	return &ObjectReferenceApplyConfiguration{}
 }
 
-// WithGroup sets the Group field in the declarative configuration to the given value
+// WithAPIVersion sets the APIVersion field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Group field is set to the value of the last call.
-func (b *ObjectReferenceApplyConfiguration) WithGroup(value string) *ObjectReferenceApplyConfiguration {
-	b.Group = &value
-	return b
-}
-
-// WithVersion sets the Version field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Version field is set to the value of the last call.
-func (b *ObjectReferenceApplyConfiguration) WithVersion(value string) *ObjectReferenceApplyConfiguration {
-	b.Version = &value
+// If called multiple times, the APIVersion field is set to the value of the last call.
+func (b *ObjectReferenceApplyConfiguration) WithAPIVersion(value string) *ObjectReferenceApplyConfiguration {
+	b.APIVersion = &value
 	return b
 }
 

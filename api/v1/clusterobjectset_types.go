@@ -744,7 +744,7 @@ type ObjectCounts struct {
 // probeResults, ownership, or deletion is set.
 // +kubebuilder:validation:XValidation:rule="has(self.probeResults) || has(self.ownership) || has(self.deletion)",message="at least one of probeResults, ownership, or deletion must be set"
 type ObjectStatus struct {
-	// object identifies the object by group, version, kind, namespace, and name,
+	// object identifies the object by apiVersion, kind, namespace, and name,
 	// matching the declared object manifest.
 	// +required
 	Object ObjectReference `json:"object,omitzero"`
@@ -777,24 +777,19 @@ type ObjectStatus struct {
 	Deletion ObjectDeletion `json:"deletion,omitempty"`
 }
 
-// ObjectReference identifies an object by group, version, kind, namespace, and name.
+// ObjectReference identifies an object by apiVersion, kind, namespace, and name,
+// matching the target identity fields of the declared object manifests.
 type ObjectReference struct {
-	// group is the API group of the object, for example "apps". Omitted for
-	// objects in the core API group.
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=253
-	// +kubebuilder:validation:XValidation:rule=`!format.dns1123Subdomain().validate(self).hasValue()`,message="the value must be a valid DNS subdomain: lowercase alphanumeric characters, hyphens, and dots, starting and ending with an alphanumeric character."
-	// +optional
-	Group string `json:"group,omitempty"`
-
-	// version is the API version of the object, for example "v1".
+	// apiVersion is the API version of the object, for example "v1" or
+	// "apps/v1". It matches the apiVersion of the declared object manifest.
 	// +required
 	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=63
-	// +kubebuilder:validation:XValidation:rule=`self.matches('^[a-z]([-a-z0-9]*[a-z0-9])?$')`,message="version must start with a lowercase letter and contain only lowercase letters, digits, or hyphens, ending with an alphanumeric character"
-	Version string `json:"version,omitempty"`
+	// +kubebuilder:validation:MaxLength=317
+	// +kubebuilder:validation:XValidation:rule=`self.matches('^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[a-z]([-a-z0-9]*[a-z0-9])?$')`,message="apiVersion must be a version or group/version"
+	APIVersion string `json:"apiVersion,omitempty"`
 
-	// kind is the kind of the object, for example "ConfigMap".
+	// kind is the kind of the object, for example "ConfigMap". It matches the
+	// kind of the declared object manifest.
 	// +required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63

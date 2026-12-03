@@ -2951,25 +2951,23 @@ spec:
                             type: string
                           object:
                             description: |-
-                              object identifies the object by group, version, kind, namespace, and name,
+                              object identifies the object by apiVersion, kind, namespace, and name,
                               matching the declared object manifest.
                             properties:
-                              group:
+                              apiVersion:
                                 description: |-
-                                  group is the API group of the object, for example "apps". Omitted for
-                                  objects in the core API group.
-                                maxLength: 253
+                                  apiVersion is the API version of the object, for example "v1" or
+                                  "apps/v1". It matches the apiVersion of the declared object manifest.
+                                maxLength: 317
                                 minLength: 1
                                 type: string
                                 x-kubernetes-validations:
-                                - message: 'the value must be a valid DNS subdomain:
-                                    lowercase alphanumeric characters, hyphens, and
-                                    dots, starting and ending with an alphanumeric
-                                    character.'
-                                  rule: '!format.dns1123Subdomain().validate(self).hasValue()'
+                                - message: apiVersion must be a version or group/version
+                                  rule: self.matches('^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[a-z]([-a-z0-9]*[a-z0-9])?$')
                               kind:
-                                description: kind is the kind of the object, for example
-                                  "ConfigMap".
+                                description: |-
+                                  kind is the kind of the object, for example "ConfigMap". It matches the
+                                  kind of the declared object manifest.
                                 maxLength: 63
                                 minLength: 1
                                 type: string
@@ -3002,21 +3000,10 @@ spec:
                                     alphanumeric characters and hyphens, and must
                                     start and end with an alphanumeric character.
                                   rule: '!format.dns1123Label().validate(self).hasValue()'
-                              version:
-                                description: version is the API version of the object,
-                                  for example "v1".
-                                maxLength: 63
-                                minLength: 1
-                                type: string
-                                x-kubernetes-validations:
-                                - message: version must start with a lowercase letter
-                                    and contain only lowercase letters, digits, or
-                                    hyphens, ending with an alphanumeric character
-                                  rule: self.matches('^[a-z]([-a-z0-9]*[a-z0-9])?$')
                             required:
+                            - apiVersion
                             - kind
                             - name
-                            - version
                             type: object
                           ownership:
                             description: |-

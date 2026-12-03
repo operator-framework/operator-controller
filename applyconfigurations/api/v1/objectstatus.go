@@ -30,7 +30,7 @@ import (
 // owner; it is not necessarily managed by this ClusterObjectSet. At least one of
 // probeResults, ownership, or deletion is set.
 type ObjectStatusApplyConfiguration struct {
-	// object identifies the object by group, version, kind, namespace, and name,
+	// object identifies the object by apiVersion, kind, namespace, and name,
 	// matching the declared object manifest.
 	Object *ObjectReferenceApplyConfiguration `json:"object,omitempty"`
 	// probeResults lists the object's progression probe results that are not passing,

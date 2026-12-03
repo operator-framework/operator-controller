@@ -418,7 +418,7 @@ func TestClusterObjectSetObservedPhaseValidation(t *testing.T) {
 	c := newClient(t)
 
 	cmRef := func() ObjectReference {
-		return ObjectReference{Version: "v1", Kind: "ConfigMap", Namespace: "ns", Name: "cm"}
+		return ObjectReference{APIVersion: "v1", Kind: "ConfigMap", Namespace: "ns", Name: "cm"}
 	}
 	withEntry := func(entry ObjectStatus) ObservedPhase {
 		return ObservedPhase{Status: PhaseStatusStabilizing, ObjectDetails: []ObjectStatus{entry}}
@@ -483,19 +483,28 @@ func TestClusterObjectSetObservedPhaseValidation(t *testing.T) {
 			wantInvalid: "Unsupported value",
 		},
 		{
-			name:    "object version is required",
-			cosName: "cos-phase-noversion-1",
+			name:    "object apiVersion is required",
+			cosName: "cos-phase-noapiversion-1",
 			phase: withEntry(ObjectStatus{
 				Object:    ObjectReference{Kind: "ConfigMap", Namespace: "ns", Name: "cm"},
 				Ownership: ObjectOwnershipColliding,
 			}),
-			wantInvalid: "version: Required value",
+			wantInvalid: "apiVersion: Required value",
+		},
+		{
+			name:    "object apiVersion must be a version or group/version",
+			cosName: "cos-phase-badapiversion-1",
+			phase: withEntry(ObjectStatus{
+				Object:    ObjectReference{APIVersion: "Apps/V1", Kind: "Deployment", Namespace: "ns", Name: "d"},
+				Ownership: ObjectOwnershipColliding,
+			}),
+			wantInvalid: "apiVersion must be a version or group/version",
 		},
 		{
 			name:    "object kind is required",
 			cosName: "cos-phase-nokind-1",
 			phase: withEntry(ObjectStatus{
-				Object:    ObjectReference{Version: "v1", Namespace: "ns", Name: "cm"},
+				Object:    ObjectReference{APIVersion: "v1", Namespace: "ns", Name: "cm"},
 				Ownership: ObjectOwnershipColliding,
 			}),
 			wantInvalid: "kind: Required value",

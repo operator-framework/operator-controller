@@ -750,7 +750,8 @@ _Appears in:_
 
 
 
-ObjectReference identifies an object by group, version, kind, namespace, and name.
+ObjectReference identifies an object by apiVersion, kind, namespace, and name,
+matching the target identity fields of the declared object manifests.
 
 
 
@@ -759,9 +760,8 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `group` _string_ | group is the API group of the object, for example "apps". Omitted for<br />objects in the core API group. |  | MaxLength: 253 <br />MinLength: 1 <br />Optional: \{\} <br /> |
-| `version` _string_ | version is the API version of the object, for example "v1". |  | MaxLength: 63 <br />MinLength: 1 <br />Required: \{\} <br /> |
-| `kind` _string_ | kind is the kind of the object, for example "ConfigMap". |  | MaxLength: 63 <br />MinLength: 1 <br />Required: \{\} <br /> |
+| `apiVersion` _string_ | apiVersion is the API version of the object, for example "v1" or<br />"apps/v1". It matches the apiVersion of the declared object manifest. |  | MaxLength: 317 <br />MinLength: 1 <br />Required: \{\} <br /> |
+| `kind` _string_ | kind is the kind of the object, for example "ConfigMap". It matches the<br />kind of the declared object manifest. |  | MaxLength: 63 <br />MinLength: 1 <br />Required: \{\} <br /> |
 | `namespace` _string_ | namespace is the namespace of the object. Omitted for cluster-scoped<br />resources. At most 63 characters (DNS label max). |  | MaxLength: 63 <br />MinLength: 1 <br />Optional: \{\} <br /> |
 | `name` _string_ | name is the name of the object. Must be between 1 and 253<br />characters (DNS subdomain max). |  | MaxLength: 253 <br />MinLength: 1 <br />Required: \{\} <br /> |
 
