@@ -1,10 +1,12 @@
 package status
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -347,7 +349,7 @@ func phaseValidationDetails(validationErr *validation.PhaseValidationError) ([]o
 		}
 		var messages []string
 		for _, err := range objErr.Errors {
-			if message := err.Error(); message != "" {
+			if message := objectValidationMessage(err); message != "" {
 				messages = append(messages, message)
 			}
 		}
@@ -363,6 +365,21 @@ func phaseValidationDetails(validationErr *validation.PhaseValidationError) ([]o
 		phaseMessages = append(phaseMessages, summary)
 	}
 	return details, truncateMessage(strings.Join(phaseMessages, " "))
+}
+
+func objectValidationMessage(err error) string {
+	duplicate, ok := errors.AsType[validation.PhaseObjectDuplicationError](err)
+	if !ok || len(duplicate.PhaseNames) == 0 {
+		return err.Error()
+	}
+	if len(duplicate.PhaseNames) == 1 {
+		return fmt.Sprintf("This object is declared more than once in phase %q. Declare it only once.", duplicate.PhaseNames[0])
+	}
+	phases := make([]string, len(duplicate.PhaseNames))
+	for i, name := range duplicate.PhaseNames {
+		phases[i] = strconv.Quote(name)
+	}
+	return fmt.Sprintf("This object is declared in more than one phase: %s. Declare it in only one phase.", strings.Join(phases, ", "))
 }
 
 var (

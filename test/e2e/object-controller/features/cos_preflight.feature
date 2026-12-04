@@ -124,17 +124,17 @@ Feature: ClusterObjectSet preflight validation
       """
     Then ClusterObjectSet "${NAME}-1" reports Ready as False with Reason InvalidSpecification and Message:
     """
-      A preflight check rejected phase "first": ConfigMap ${TEST_NAMESPACE}/duplicate: duplicate object found in phases: first, second.
+      A preflight check rejected phase "first": ConfigMap ${TEST_NAMESPACE}/duplicate: This object is declared in more than one phase: "first", "second". Declare it in only one phase.
     """
     And ClusterObjectSet "${NAME}-1" reports phase "first" with status InvalidSpecification
     And ClusterObjectSet "${NAME}-1" reports phase "second" with status InvalidSpecification
     And ClusterObjectSet "${NAME}-1" reports phase "first" object v1 ConfigMap ${TEST_NAMESPACE}/duplicate with validation error:
     """
-      duplicate object found in phases: first, second
+      This object is declared in more than one phase: "first", "second". Declare it in only one phase.
     """
     And ClusterObjectSet "${NAME}-1" reports phase "second" object v1 ConfigMap ${TEST_NAMESPACE}/duplicate with validation error:
     """
-      duplicate object found in phases: first, second
+      This object is declared in more than one phase: "first", "second". Declare it in only one phase.
     """
     And ClusterObjectSet "${NAME}-1" reports phase "unaffected" with status Unknown
     And ClusterObjectDeployment "${NAME}" reports Progressing as False with Reason RevisionInvalidSpecification and Message includes:

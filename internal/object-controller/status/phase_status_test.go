@@ -71,7 +71,7 @@ func TestUpdateObservedPhasesForReconcile_RevisionValidation(t *testing.T) {
 	var duplicateErr *validation.RevisionValidationError
 	require.ErrorAs(t, validation.NewRevisionValidator().Validate(t.Context(), revision), &duplicateErr)
 	duplicate := cmEntry("demo", func(entry *ocv1.ObjectStatus) {
-		entry.ValidationErrors = []string{"duplicate object found in phases: first, second"}
+		entry.ValidationErrors = []string{`This object is declared in more than one phase: "first", "second". Declare it in only one phase.`}
 	})
 	now := metav1.Now()
 	for _, tc := range []struct {
@@ -85,7 +85,7 @@ func TestUpdateObservedPhasesForReconcile_RevisionValidation(t *testing.T) {
 			name:          "duplicate object invalidates both phases before either runs",
 			validationErr: duplicateErr,
 			invalidPhases: map[string][]ocv1.ObjectStatus{"first": {duplicate}, "second": {duplicate}},
-			wantMessage:   `A preflight check rejected phase "first": ConfigMap ns/demo: duplicate object found in phases: first, second.`,
+			wantMessage:   `A preflight check rejected phase "first": ConfigMap ns/demo: This object is declared in more than one phase: "first", "second". Declare it in only one phase.`,
 		},
 		{
 			name: "phase-only static error is reported without object details",

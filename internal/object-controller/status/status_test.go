@@ -49,6 +49,20 @@ func TestPhaseValidationDetails(t *testing.T) {
 			wantMessage: "/v1, Kind= /: kind is required",
 		},
 		{
+			name: "reports a duplicate within one phase and preserves other errors",
+			failure: validation.PhaseValidationError{PhaseName: "resources", Objects: []validation.ObjectValidationError{{
+				ObjectRef: boxcuttertypes.ToObjectRef(testConfigMap("cm-a")),
+				Errors: []error{
+					fmt.Errorf("wrapped: %w", validation.PhaseObjectDuplicationError{PhaseNames: []string{"resources"}}),
+					fmt.Errorf("another error"),
+				},
+			}}},
+			wantDetails: []ocv1.ObjectStatus{cmEntry("cm-a", func(entry *ocv1.ObjectStatus) {
+				entry.ValidationErrors = []string{`This object is declared more than once in phase "resources". Declare it only once.`, "another error"}
+			})},
+			wantMessage: "Preflight validation failed for 1 object.",
+		},
+		{
 			name: "messages are bounded per object and phase-wide errors stay visible",
 			failure: validation.PhaseValidationError{PhaseName: "resources", PhaseError: fmt.Errorf("phase error"), Objects: []validation.ObjectValidationError{
 				{ObjectRef: boxcuttertypes.ToObjectRef(testConfigMap("cm-a")), Errors: manyErrors},
