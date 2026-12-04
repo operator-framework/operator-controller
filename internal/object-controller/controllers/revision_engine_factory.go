@@ -36,9 +36,7 @@ type RevisionEngine interface {
 
 // RevisionEngineFactory creates a RevisionEngine for a ClusterObjectSet.
 type RevisionEngineFactory interface {
-	// afterPhaseValidation runs before object reconciliation, only if phase
-	// preflight succeeds. It is optional and not used during teardown.
-	CreateRevisionEngine(ctx context.Context, rev *ocv1.ClusterObjectSet, afterPhaseValidation func(context.Context, machinerytypes.Phase) error) (RevisionEngine, error)
+	CreateRevisionEngine(ctx context.Context, rev *ocv1.ClusterObjectSet) (RevisionEngine, error)
 }
 
 // defaultRevisionEngineFactory creates boxcutter RevisionEngines.
@@ -51,7 +49,7 @@ type defaultRevisionEngineFactory struct {
 }
 
 // CreateRevisionEngine constructs a boxcutter RevisionEngine for the given ClusterObjectSet.
-func (f *defaultRevisionEngineFactory) CreateRevisionEngine(ctx context.Context, rev *ocv1.ClusterObjectSet, afterPhaseValidation func(context.Context, machinerytypes.Phase) error) (RevisionEngine, error) {
+func (f *defaultRevisionEngineFactory) CreateRevisionEngine(ctx context.Context, rev *ocv1.ClusterObjectSet) (RevisionEngine, error) {
 	fieldOwner := "cos-group/" + rev.Spec.Group
 	systemPrefix := ocv1.GroupVersion.Group
 	managedBy := ocv1.GroupVersion.Group
@@ -73,10 +71,7 @@ func (f *defaultRevisionEngineFactory) CreateRevisionEngine(ctx context.Context,
 				managedBy,
 				f.Client,
 			),
-			phaseValidatorWithHook{
-				validate: validation.NewClusterPhaseValidator(f.RESTMapper, f.Client).Validate,
-				after:    afterPhaseValidation,
-			},
+			validation.NewClusterPhaseValidator(f.RESTMapper, f.Client),
 		),
 		validation.NewRevisionValidator(), f.Client,
 	), nil
@@ -113,23 +108,6 @@ func isMissingComparisonSchema(err error) bool {
 	violations, ok := errors.AsType[typed.ValidationErrors](err)
 	return ok && len(violations) == 1 && violations[0].Path == "" &&
 		strings.HasPrefix(violations[0].ErrorMessage, "schema error: no type found matching: ")
-}
-
-// phaseValidatorWithHook preserves Boxcutter's preflight result and only
-// requires the watch to exist once the phase can be reconciled.
-type phaseValidatorWithHook struct {
-	validate func(context.Context, machinerytypes.Phase, ...machinerytypes.PhaseReconcileOption) error
-	after    func(context.Context, machinerytypes.Phase) error
-}
-
-func (v phaseValidatorWithHook) Validate(ctx context.Context, phase machinerytypes.Phase, opts ...machinerytypes.PhaseReconcileOption) error {
-	if err := v.validate(ctx, phase, opts...); err != nil {
-		return err
-	}
-	if v.after == nil {
-		return nil
-	}
-	return v.after(ctx, phase)
 }
 
 // NewDefaultRevisionEngineFactory creates a new defaultRevisionEngineFactory.

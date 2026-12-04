@@ -48,11 +48,12 @@ import (
 const (
 	clusterObjectSetTeardownFinalizer = "olm.operatorframework.io/teardown"
 
-	// validationRetryInterval is how often the reconciler re-checks a revision that is
-	// Ready=False/PreconditionsNotMet. These failures stem from inputs that are not watched
-	// — for example, referenced content that cannot be loaded, a required API that
-	// cannot yet be watched, or a preflight dry-run that fails until RBAC propagates.
-	// Periodic retries let the same revision recover when the cluster state changes.
+	// validationRetryInterval controls retries for unmet preconditions and deferred watches.
+	// Preconditions can fail because a referenced Secret is mutable or changed, a referenced
+	// manifest is invalid, or a dry run is rejected until RBAC or a dependency CRD propagates.
+	// These inputs are not watched and Secret references are immutable, so periodic retries
+	// let the same revision recover when the cluster state changes. They also let the
+	// controller register deferred watches even if the revision already reached Ready.
 	validationRetryInterval = 10 * time.Second
 )
 
@@ -207,12 +208,7 @@ func (c *ClusterObjectSetReconciler) reconcile(ctx context.Context, cos *ocv1.Cl
 		return ctrl.Result{RequeueAfter: validationRetryInterval}, nil
 	}
 
-	watches := &revisionWatches{cache: c.TrackingCache, owner: cos}
-	var afterPhaseValidation func(context.Context, machinerytypes.Phase) error
-	if cos.Spec.LifecycleState != ocv1.ClusterObjectSetLifecycleStateArchived {
-		afterPhaseValidation = watches.ensurePhase
-	}
-	revisionEngine, err := c.RevisionEngineFactory.CreateRevisionEngine(ctx, cos, afterPhaseValidation)
+	revisionEngine, err := c.RevisionEngineFactory.CreateRevisionEngine(ctx, cos)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to create revision engine: %v", err)
 	}
@@ -236,7 +232,8 @@ func (c *ClusterObjectSetReconciler) reconcile(ctx context.Context, cos *ocv1.Cl
 		return ctrl.Result{}, fmt.Errorf("error ensuring teardown finalizer: %v", err)
 	}
 
-	if err := watches.establish(ctx, c.Client.RESTMapper(), revision); err != nil {
+	deferredWatches, err := c.establishWatch(ctx, cos, revision)
+	if err != nil {
 		if isMissingWatchAPI(err) {
 			markAsNotReady(cos, ocv1.ClusterObjectSetReasonPreconditionsNotMet,
 				fmt.Sprintf("Waiting for a required API before evaluating this revision: %v. Install or enable the API.", err))
@@ -389,6 +386,12 @@ func (c *ClusterObjectSetReconciler) reconcile(ctx context.Context, cos *ocv1.Cl
 		}
 	}
 
+	// A phase may have used an API that became available after watch setup.
+	// Revisit those kinds even if the rollout already completed and nothing
+	// else queues a reconcile.
+	if deferredWatches {
+		return ctrl.Result{RequeueAfter: validationRetryInterval}, nil
+	}
 	return ctrl.Result{}, nil
 }
 
@@ -452,17 +455,11 @@ func (c *ClusterObjectSetReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Complete(c)
 }
 
-// revisionWatches tracks the complete set registered for a revision during one
-// reconciliation. Watch replaces the owner's set rather than adding to it.
-type revisionWatches struct {
-	cache      trackingCache
-	owner      *ocv1.ClusterObjectSet
-	registered sets.Set[schema.GroupVersionKind]
-}
-
-// establish defers unavailable kinds so Boxcutter can report them during phase
-// preflight, without blocking earlier phases that may install the API.
-func (w *revisionWatches) establish(ctx context.Context, mapper meta.RESTMapper, revision boxcutter.RevisionBuilder) error {
+// establishWatch registers discoverable kinds and reports whether any were
+// deferred. Boxcutter's phase preflight handles unavailable APIs without
+// blocking earlier phases that may install them.
+func (c *ClusterObjectSetReconciler) establishWatch(ctx context.Context, cos *ocv1.ClusterObjectSet, revision boxcutter.RevisionBuilder) (bool, error) {
+	mapper := c.Client.RESTMapper()
 	seen := sets.New[schema.GroupVersionKind]()
 	discoverable := sets.New[schema.GroupVersionKind]()
 	for _, phase := range revision.GetPhases() {
@@ -476,39 +473,12 @@ func (w *revisionWatches) establish(ctx context.Context, mapper meta.RESTMapper,
 				if isMissingWatchAPI(err) {
 					continue
 				}
-				return fmt.Errorf("discovering %s: %w", gvk, err)
+				return false, fmt.Errorf("discovering %s: %w", gvk, err)
 			}
 			discoverable.Insert(gvk)
 		}
 	}
-	return w.register(ctx, discoverable)
-}
-
-// ensurePhase runs after successful preflight but before Boxcutter reconciles
-// objects. An earlier phase may have made a deferred API discoverable.
-func (w *revisionWatches) ensurePhase(ctx context.Context, phase machinerytypes.Phase) error {
-	var expanded sets.Set[schema.GroupVersionKind]
-	for _, obj := range phase.GetObjects() {
-		gvk := obj.GetObjectKind().GroupVersionKind()
-		if !w.registered.Has(gvk) {
-			if expanded == nil {
-				expanded = w.registered.Clone()
-			}
-			expanded.Insert(gvk)
-		}
-	}
-	if expanded == nil {
-		return nil
-	}
-	return w.register(ctx, expanded)
-}
-
-func (w *revisionWatches) register(ctx context.Context, gvks sets.Set[schema.GroupVersionKind]) error {
-	if err := w.cache.Watch(ctx, w.owner, gvks); err != nil {
-		return err
-	}
-	w.registered = gvks
-	return nil
+	return len(discoverable) < len(seen), c.TrackingCache.Watch(ctx, cos, discoverable)
 }
 
 // isMissingWatchAPI reports whether all causes are REST mapping no-match

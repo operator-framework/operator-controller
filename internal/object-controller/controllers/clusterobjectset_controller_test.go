@@ -640,7 +640,7 @@ func Test_ClusterObjectSetReconciler_Reconcile_RevisionReconciliation(t *testing
 			mockCtrl := gomock.NewController(t)
 
 			// create extension and cluster extension
-			testClient := testutil.WithIndexes(t, fake.NewClientBuilder().WithScheme(testScheme), controllers.SetupIndexes).
+			testClient := newCOSFakeClientBuilder(t, testScheme).
 				WithStatusSubresource(&ocv1.ClusterObjectSet{}).
 				WithObjects(tc.existingObjs()...).
 				Build()
@@ -1056,6 +1056,54 @@ func TestClusterObjectSetDefersWatchesForMissingAPIs(t *testing.T) {
 	require.Len(t, updated.Status.ObservedPhases, 1)
 	require.Equal(t, ocv1.PhaseStatusPreconditionsNotMet, updated.Status.ObservedPhases[0].Status)
 	require.Contains(t, updated.Status.ObservedPhases[0].Message, `no matches for kind "DemoWidget"`)
+}
+
+func TestClusterObjectSetRequeuesToRegisterDeferredWatch(t *testing.T) {
+	ctx := t.Context()
+	scheme := newScheme(t)
+	ext := newTestClusterExtension()
+	cos := newTestClusterObjectSet(t, "test-ext-1", ext, scheme)
+	gvk := schema.GroupVersionKind{Group: "preflight.demo.example.com", Version: "v1", Kind: "DemoWidget"}
+	manifest := &cos.Spec.Phases[0].Objects[0].InlineManifest
+	manifest.SetGroupVersionKind(gvk)
+	manifest.SetName("demo-widget")
+	mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{gvk.GroupVersion()})
+	c := testutil.WithIndexes(t, fake.NewClientBuilder().WithScheme(scheme).WithRESTMapper(mapper), controllers.SetupIndexes).
+		WithStatusSubresource(cos).WithObjects(ext, cos).Build()
+	key := client.ObjectKeyFromObject(cos)
+	mockCtrl := gomock.NewController(t)
+	cache := controllers.NewMockTrackingCache(mockCtrl)
+	engine := newNoopMockRevisionEngine(mockCtrl)
+	completed := newMockRevisionResult(mockCtrl, revisionResultConfig{
+		isComplete: true,
+		phases: []machinery.PhaseResult{newMockPhaseResult(mockCtrl, phaseResultConfig{
+			name: "everything", isComplete: true,
+			objects: []machinery.ObjectResult{newMockObjectResult(mockCtrl, objectResultConfig{
+				object: manifest, action: machinery.ActionIdle, complete: true,
+			})},
+		})},
+	})
+	gomock.InOrder(
+		cache.EXPECT().Watch(gomock.Any(), gomock.Any(), sets.New[schema.GroupVersionKind]()).Return(nil),
+		engine.EXPECT().Reconcile(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+			func(context.Context, machinerytypes.Revision, ...machinerytypes.RevisionReconcileOption) (machinery.RevisionResult, error) {
+				// The API became available after initial watch setup but before the phase ran.
+				mapper.Add(gvk, meta.RESTScopeRoot)
+				return completed, nil
+			}),
+		cache.EXPECT().Watch(gomock.Any(), gomock.Any(), sets.New(gvk)).Return(nil),
+		engine.EXPECT().Reconcile(gomock.Any(), gomock.Any(), gomock.Any()).Return(completed, nil),
+	)
+	r := &controllers.ClusterObjectSetReconciler{
+		Client: c, TrackingCache: cache,
+		RevisionEngineFactory: newMockRevisionEngineFactoryWithEngine(mockCtrl, engine, nil),
+	}
+	res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+	require.NoError(t, err)
+	require.Equal(t, 10*time.Second, res.RequeueAfter, "the next pass must register the watch even when the rollout is ready")
+	res, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+	require.NoError(t, err)
+	require.Zero(t, res, "there is no polling after all watches are registered")
 }
 
 func Test_ClusterObjectSetReconciler_Reconcile_VerifyReferencedSecrets(t *testing.T) {
@@ -1642,7 +1690,7 @@ func Test_ClusterObjectSetReconciler_Reconcile_ArchivalAndDeletion(t *testing.T)
 			mockCtrl := gomock.NewController(t)
 
 			// create extension and cluster extension
-			testClient := testutil.WithIndexes(t, fake.NewClientBuilder().WithScheme(testScheme), controllers.SetupIndexes).
+			testClient := newCOSFakeClientBuilder(t, testScheme).
 				WithStatusSubresource(&ocv1.ClusterObjectSet{}).
 				WithObjects(tc.existingObjs()...).
 				Build()
@@ -1763,6 +1811,15 @@ func newTestClusterExtension() *ocv1.ClusterExtension {
 			},
 		},
 	}
+}
+
+// The default COS fixture uses a ConfigMap. Fake clients do not discover it
+// from the scheme, so tests that expect no watch deferral need a REST mapping.
+func newCOSFakeClientBuilder(t *testing.T, scheme *runtime.Scheme) *fake.ClientBuilder {
+	t.Helper()
+	mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{corev1.SchemeGroupVersion})
+	mapper.Add(corev1.SchemeGroupVersion.WithKind("ConfigMap"), meta.RESTScopeNamespace)
+	return testutil.WithIndexes(t, fake.NewClientBuilder().WithScheme(scheme).WithRESTMapper(mapper), controllers.SetupIndexes)
 }
 
 func newTestClusterObjectSet(t *testing.T, revisionName string, ext *ocv1.ClusterExtension, scheme *runtime.Scheme) *ocv1.ClusterObjectSet {
@@ -1945,14 +2002,10 @@ func newMockRevisionEngineFactoryWithEngine(
 	createErr error,
 ) *mockcontrollers.MockRevisionEngineFactory {
 	m := mockcontrollers.NewMockRevisionEngineFactory(ctrl)
-	m.EXPECT().CreateRevisionEngine(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(ctx context.Context, rev *ocv1.ClusterObjectSet, afterPhaseValidation func(context.Context, machinerytypes.Phase) error) (controllers.RevisionEngine, error) {
-			if createErr != nil {
-				return nil, createErr
-			}
-			return engine, nil
-		},
-	).AnyTimes()
+	if createErr != nil {
+		engine = nil
+	}
+	m.EXPECT().CreateRevisionEngine(gomock.Any(), gomock.Any()).Return(engine, createErr).AnyTimes()
 	return m
 }
 
@@ -2202,7 +2255,7 @@ func Test_ClusterObjectSetReconciler_Reconcile_ForeignRevisionCollision(t *testi
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mockCtrl := gomock.NewController(t)
-			testClient := testutil.WithIndexes(t, fake.NewClientBuilder().WithScheme(testScheme), controllers.SetupIndexes).
+			testClient := newCOSFakeClientBuilder(t, testScheme).
 				WithStatusSubresource(&ocv1.ClusterObjectSet{}).
 				WithObjects(tc.existingObjs()...).
 				Build()

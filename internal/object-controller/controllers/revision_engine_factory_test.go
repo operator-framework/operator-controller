@@ -64,7 +64,7 @@ func TestDefaultRevisionEngineFactory_FieldOwnership(t *testing.T) {
 				"metadata":   map[string]any{"namespace": objectKey.Namespace, "name": objectKey.Name},
 				"data":       map[string]any{"value": expectedValue},
 			}}
-			engine, err := env.factory.CreateRevisionEngine(env.ctx, cos, nil)
+			engine, err := env.factory.CreateRevisionEngine(env.ctx, cos)
 			require.NoError(t, err)
 			revision := boxcutter.NewRevisionWithOwner(cos.Name, cos.Spec.Revision,
 				[]boxcutter.Phase{boxcutter.NewPhase("deploy", []client.Object{desired})},
@@ -111,7 +111,7 @@ func TestDefaultRevisionEngineFactory_FieldOwnership(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Namespace: env.owner.Name, Name: tc.objectName},
 				Data:       map[string]string{"value": "revision-1"},
 			}
-			engine, err := env.factory.CreateRevisionEngine(env.ctx, cos, nil)
+			engine, err := env.factory.CreateRevisionEngine(env.ctx, cos)
 			require.NoError(t, err)
 			revision := boxcutter.NewRevisionWithOwner(cos.Name, cos.Spec.Revision,
 				[]boxcutter.Phase{boxcutter.NewPhase("deploy", []client.Object{desired})},

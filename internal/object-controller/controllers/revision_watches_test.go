@@ -16,15 +16,15 @@ import (
 	"pkg.package-operator.run/boxcutter"
 	"pkg.package-operator.run/boxcutter/machinery"
 	machinerytypes "pkg.package-operator.run/boxcutter/machinery/types"
-	"pkg.package-operator.run/boxcutter/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/structured-merge-diff/v6/typed"
 
 	ocv1 "github.com/operator-framework/operator-controller/api/v1"
 )
 
-func TestRevisionWatchesRegistersNewPhaseWithoutDroppingExistingWatches(t *testing.T) {
+func TestEstablishWatchIncludesNewlyDiscoveredKinds(t *testing.T) {
 	ctx := t.Context()
 	owner := &ocv1.ClusterObjectSet{}
 	cache := NewMockTrackingCache(gomock.NewController(t))
@@ -39,20 +39,20 @@ func TestRevisionWatchesRegistersNewPhaseWithoutDroppingExistingWatches(t *testi
 	revision := boxcutter.NewRevision("demo-1", 1, []boxcutter.Phase{knownPhase, newPhase})
 	mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{known.GroupVersion()})
 	mapper.Add(known, meta.RESTScopeNamespace)
-	watchErr := errors.New("watch unavailable")
 	gomock.InOrder(
 		cache.EXPECT().Watch(ctx, owner, sets.New(known)).Return(nil),
-		cache.EXPECT().Watch(ctx, owner, sets.New(known, newKind)).Return(watchErr),
 		cache.EXPECT().Watch(ctx, owner, sets.New(known, newKind)).Return(nil),
 	)
 
-	watches := &revisionWatches{owner: owner, cache: cache}
-	require.NoError(t, watches.establish(ctx, mapper, revision))
-	require.NoError(t, watches.ensurePhase(ctx, knownPhase))
-	require.ErrorIs(t, watches.ensurePhase(ctx, newPhase), watchErr)
-	require.NoError(t, watches.ensurePhase(ctx, newPhase))
-	require.NoError(t, watches.ensurePhase(ctx, knownPhase))
-	require.NoError(t, watches.ensurePhase(ctx, newPhase))
+	r := &ClusterObjectSetReconciler{Client: fake.NewClientBuilder().WithRESTMapper(mapper).Build(), TrackingCache: cache}
+	deferred, err := r.establishWatch(ctx, owner, revision)
+	require.NoError(t, err)
+	require.True(t, deferred)
+
+	mapper.Add(newKind, meta.RESTScopeRoot)
+	deferred, err = r.establishWatch(ctx, owner, revision)
+	require.NoError(t, err)
+	require.False(t, deferred)
 }
 
 type watchTestRESTMapper struct {
@@ -64,7 +64,7 @@ func (m watchTestRESTMapper) RESTMapping(schema.GroupKind, ...string) (*meta.RES
 	return nil, m.mappingErr
 }
 
-func TestRevisionWatchesDoesNotDeferMixedDiscoveryFailure(t *testing.T) {
+func TestEstablishWatchDoesNotDeferMixedDiscoveryFailure(t *testing.T) {
 	gvk := schema.GroupVersionKind{Group: "preflight.example.com", Version: "v1", Kind: "DemoWidget"}
 	obj := &unstructured.Unstructured{}
 	obj.SetGroupVersionKind(gvk)
@@ -74,8 +74,12 @@ func TestRevisionWatchesDoesNotDeferMixedDiscoveryFailure(t *testing.T) {
 		gvk.GroupVersion():                           &meta.NoResourceMatchError{PartialResource: gvk.GroupVersion().WithResource("demowidgets")},
 		{Group: "broken.example.com", Version: "v1"}: context.DeadlineExceeded,
 	}}
-	watches := &revisionWatches{owner: owner, cache: NewMockTrackingCache(gomock.NewController(t))}
-	require.ErrorIs(t, watches.establish(t.Context(), mapper, rev), context.DeadlineExceeded)
+	r := &ClusterObjectSetReconciler{
+		Client:        fake.NewClientBuilder().WithRESTMapper(mapper).Build(),
+		TrackingCache: NewMockTrackingCache(gomock.NewController(t)),
+	}
+	_, err := r.establishWatch(t.Context(), owner, rev)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
 func TestSchemaRefreshingComparator(t *testing.T) {
@@ -121,49 +125,6 @@ func TestSchemaRefreshingComparator(t *testing.T) {
 			}
 			require.Equal(t, tc.wantRefresh, refreshes)
 			require.Equal(t, tc.wantCompares, compares)
-		})
-	}
-}
-
-func TestPhaseValidatorWatchHook(t *testing.T) {
-	preflightErr := &validation.PhaseValidationError{PhaseName: "resources", PhaseError: errors.New("validation failed")}
-	watchErr := errors.New("watch failed")
-	for _, tc := range []struct {
-		name         string
-		preflightErr error
-		watchErr     error
-		wantErr      error
-		wantCalls    []string
-	}{
-		{
-			name:         "failed preflight is returned without starting watches",
-			preflightErr: preflightErr,
-			wantErr:      preflightErr,
-			wantCalls:    []string{"preflight"},
-		},
-		{
-			name:      "watches are checked after successful validation",
-			watchErr:  watchErr,
-			wantErr:   watchErr,
-			wantCalls: []string{"preflight", "watch"},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var calls []string
-			phase := boxcutter.NewPhase("resources", nil)
-			validator := phaseValidatorWithHook{
-				validate: func(context.Context, machinerytypes.Phase, ...machinerytypes.PhaseReconcileOption) error {
-					calls = append(calls, "preflight")
-					return tc.preflightErr
-				},
-				after: func(ctx context.Context, got machinerytypes.Phase) error {
-					calls = append(calls, "watch")
-					require.Equal(t, phase, got)
-					return tc.watchErr
-				},
-			}
-			require.ErrorIs(t, validator.Validate(t.Context(), phase), tc.wantErr)
-			require.Equal(t, tc.wantCalls, calls)
 		})
 	}
 }

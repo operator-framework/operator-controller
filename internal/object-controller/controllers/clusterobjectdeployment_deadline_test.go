@@ -21,19 +21,17 @@ import (
 	machinerytypes "pkg.package-operator.run/boxcutter/machinery/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	ocv1 "github.com/operator-framework/operator-controller/api/v1"
 	"github.com/operator-framework/operator-controller/internal/object-controller/controllers"
-	"github.com/operator-framework/operator-controller/internal/testutil"
 )
 
 func newDeadlineDeploymentClient(t *testing.T, cod *ocv1.ClusterObjectDeployment, clk *clocktesting.FakeClock) client.WithWatch {
 	t.Helper()
 	scheme := newScheme(t)
 	require.NoError(t, corev1.AddToScheme(scheme))
-	return testutil.WithIndexes(t, fake.NewClientBuilder().WithScheme(scheme), controllers.SetupIndexes).
+	return newCOSFakeClientBuilder(t, scheme).
 		WithStatusSubresource(&ocv1.ClusterObjectDeployment{}, &ocv1.ClusterObjectSet{}).
 		WithObjects(cod).
 		WithInterceptorFuncs(interceptor.Funcs{
