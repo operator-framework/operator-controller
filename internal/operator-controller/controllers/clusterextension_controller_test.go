@@ -43,6 +43,46 @@ import (
 	mockhelmclient "github.com/operator-framework/operator-controller/internal/testutil/mock/helmclient"
 )
 
+// fakeCatalogResolver adapts the four-value resolver results these tests were
+// written against to the slimmed resolve.Resolver interface and the optional
+// deprecation source interface. Each resolution attempt records the
+// deprecation it returned, and deprecation queries replay the evidence of the
+// most recent attempt: evidence is known when that attempt succeeded or
+// produced deprecation data, matching the catalog resolver's historical
+// contract. Before any attempt, evidence is unknown.
+type fakeCatalogResolver struct {
+	fn func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error)
+
+	attempted       bool
+	lastDeprecation *declcfg.Deprecation
+	lastErr         error
+}
+
+// fakeResolver wraps fn so existing test bodies can keep returning the
+// historical four-value resolver results.
+func fakeResolver(fn func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error)) resolve.Resolver {
+	return &fakeCatalogResolver{fn: fn}
+}
+
+func (f *fakeCatalogResolver) Resolve(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, error) {
+	bundle, version, deprecation, err := f.fn(ctx, ext, installedBundle)
+	f.attempted = true
+	f.lastDeprecation = deprecation
+	f.lastErr = err
+	return bundle, version, err
+}
+
+func (f *fakeCatalogResolver) GetDeprecations(context.Context, *ocv1.ClusterExtension) (*declcfg.Deprecation, error) {
+	return f.evidence()
+}
+
+func (f *fakeCatalogResolver) evidence() (*declcfg.Deprecation, error) {
+	if !f.attempted || (f.lastErr != nil && f.lastDeprecation == nil) {
+		return nil, errors.New("deprecation status unknown: catalog data unavailable")
+	}
+	return f.lastDeprecation, nil
+}
+
 // Describe: ClusterExtension Controller Test
 func TestClusterExtensionDoesNotExist(t *testing.T) {
 	_, reconciler := newClientAndReconciler(t)
@@ -127,7 +167,7 @@ func TestClusterExtensionShortCircuitsReconcileDuringDeletion(t *testing.T) {
 func TestClusterExtensionResolutionFails(t *testing.T) {
 	pkgName := fmt.Sprintf("non-existent-%s", rand.String(6))
 	cl, reconciler := newClientAndReconciler(t, func(d *deps) {
-		d.Resolver = resolve.Func(func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
+		d.Resolver = fakeResolver(func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
 			return nil, nil, nil, fmt.Errorf("no package %q found", pkgName)
 		})
 	})
@@ -189,7 +229,7 @@ func TestClusterExtensionResolutionFailsWithDeprecationData(t *testing.T) {
 	pkgName := fmt.Sprintf("deprecated-%s", rand.String(6))
 	deprecationMessage := "package marked deprecated in catalog"
 	cl, reconciler := newClientAndReconciler(t, func(d *deps) {
-		d.Resolver = resolve.Func(func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
+		d.Resolver = fakeResolver(func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
 			return nil, nil, &declcfg.Deprecation{
 				Entries: []declcfg.DeprecationEntry{{
 					Reference: declcfg.PackageScopedReference{Schema: declcfg.SchemaPackage},
@@ -254,7 +294,7 @@ func TestClusterExtensionUpgradeShowsInstalledBundleDeprecation(t *testing.T) {
 	deprecationMessage := "v1.0.0 is deprecated, please upgrade to v2.0.0"
 
 	cl, reconciler := newClientAndReconciler(t, func(d *deps) {
-		d.Resolver = resolve.Func(func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
+		d.Resolver = fakeResolver(func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
 			v := declcfg.VersionRelease{
 				Version: bsemver.MustParse("2.0.0"),
 			}
@@ -354,7 +394,7 @@ func TestClusterExtensionUpgradeFromDeprecatedBundleClearsDeprecation(t *testing
 	deprecationMessage := fmt.Sprintf("%s is deprecated. Uninstall and install v1.0.3 for support.", installedBundleName)
 
 	cl, reconciler := newClientAndReconciler(t, func(d *deps) {
-		d.Resolver = resolve.Func(func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
+		d.Resolver = fakeResolver(func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
 			v := declcfg.VersionRelease{
 				Version: bsemver.MustParse("1.0.3"),
 			}
@@ -450,7 +490,7 @@ func TestClusterExtensionResolutionFailsWithoutCatalogDeprecationData(t *testing
 	catalogName := fmt.Sprintf("test-catalog-%s", rand.String(6))
 	installedBundleName := fmt.Sprintf("%s.v1.0.0", pkgName)
 	cl, reconciler := newClientAndReconciler(t, func(d *deps) {
-		d.Resolver = resolve.Func(func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
+		d.Resolver = fakeResolver(func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
 			return nil, nil, nil, fmt.Errorf("no bundles found for package %q", pkgName)
 		})
 
@@ -571,7 +611,7 @@ func TestClusterExtensionResolutionSuccessfulUnpackFails(t *testing.T) {
 					}
 				},
 				func(d *deps) {
-					d.Resolver = resolve.Func(func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
+					d.Resolver = fakeResolver(func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
 						v := declcfg.VersionRelease{
 							Version: bsemver.MustParse("1.0.0"),
 						}
@@ -648,7 +688,7 @@ func TestClusterExtensionResolutionAndUnpackSuccessfulApplierFails(t *testing.T)
 			d.ImagePuller = &imageutil.FakePuller{
 				ImageFS: fstest.MapFS{},
 			}
-			d.Resolver = resolve.Func(func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
+			d.Resolver = fakeResolver(func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
 				v := declcfg.VersionRelease{
 					Version: bsemver.MustParse("1.0.0"),
 				}
@@ -760,7 +800,7 @@ func TestClusterExtensionBoxcutterApplierFailsDoesNotLeakDeprecationErrors(t *te
 		d.RevisionStatesGetter = newMockRevisionStatesGetter(gomock.NewController(t), &controllers.RevisionStates{
 			RollingOut: []*controllers.RevisionMetadata{{}},
 		}, nil)
-		d.Resolver = resolve.Func(func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
+		d.Resolver = fakeResolver(func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
 			v := declcfg.VersionRelease{
 				Version: bsemver.MustParse("1.0.0"),
 			}
@@ -1086,7 +1126,7 @@ func TestClusterExtensionApplierFailsWithBundleInstalled(t *testing.T) {
 		d.ImagePuller = &imageutil.FakePuller{
 			ImageFS: fstest.MapFS{},
 		}
-		d.Resolver = resolve.Func(func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
+		d.Resolver = fakeResolver(func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
 			v := declcfg.VersionRelease{
 				Version: bsemver.MustParse("1.0.0"),
 			}
@@ -1172,7 +1212,7 @@ func TestClusterExtensionManagerFailed(t *testing.T) {
 		d.ImagePuller = &imageutil.FakePuller{
 			ImageFS: fstest.MapFS{},
 		}
-		d.Resolver = resolve.Func(func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
+		d.Resolver = fakeResolver(func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
 			v := declcfg.VersionRelease{
 				Version: bsemver.MustParse("1.0.0"),
 			}
@@ -1244,7 +1284,7 @@ func TestClusterExtensionManagedContentCacheWatchFail(t *testing.T) {
 		d.ImagePuller = &imageutil.FakePuller{
 			ImageFS: fstest.MapFS{},
 		}
-		d.Resolver = resolve.Func(func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
+		d.Resolver = fakeResolver(func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
 			v := declcfg.VersionRelease{
 				Version: bsemver.MustParse("1.0.0"),
 			}
@@ -1318,7 +1358,7 @@ func TestClusterExtensionInstallationSucceeds(t *testing.T) {
 		d.ImagePuller = &imageutil.FakePuller{
 			ImageFS: fstest.MapFS{},
 		}
-		d.Resolver = resolve.Func(func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
+		d.Resolver = fakeResolver(func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
 			v := declcfg.VersionRelease{
 				Version: bsemver.MustParse("1.0.0"),
 			}
@@ -1393,7 +1433,7 @@ func TestClusterExtensionDeleteFinalizerFails(t *testing.T) {
 		d.ImagePuller = &imageutil.FakePuller{
 			ImageFS: fstest.MapFS{},
 		}
-		d.Resolver = resolve.Func(func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
+		d.Resolver = fakeResolver(func(ctx context.Context, ext *ocv1.ClusterExtension, installedBundle *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
 			v := declcfg.VersionRelease{
 				Version: bsemver.MustParse("1.0.0"),
 			}
@@ -2308,7 +2348,7 @@ func TestSetDeprecationStatus(t *testing.T) {
 				require.Failf(t, "test case must set catalogDataProvided when deprecation is supplied", "test case %q", tc.name)
 			}
 			hasCatalogData := tc.catalogDataProvided && tc.hasCatalogData
-			controllers.SetDeprecationStatus(tc.clusterExtension, tc.bundle.Name, tc.deprecation, hasCatalogData)
+			controllers.SetDeprecationStatus(tc.clusterExtension, tc.bundle.Name, controllers.DeprecationEvidence{Deprecation: tc.deprecation, Known: hasCatalogData})
 			// TODO: we should test for unexpected changes to lastTransitionTime. We only expect
 			//  lastTransitionTime to change when the status of the condition changes.
 			assert.Empty(t, cmp.Diff(tc.expectedClusterExtension, tc.clusterExtension, cmpopts.IgnoreFields(metav1.Condition{}, "LastTransitionTime")))
@@ -2410,7 +2450,7 @@ func TestSetDeprecationStatus_NoInfiniteReconcileLoop(t *testing.T) {
 			}
 
 			// First reconcile: should add/update conditions
-			controllers.SetDeprecationStatus(ext, tt.installedBundleName, tt.deprecation, tt.hasCatalogData)
+			controllers.SetDeprecationStatus(ext, tt.installedBundleName, controllers.DeprecationEvidence{Deprecation: tt.deprecation, Known: tt.hasCatalogData})
 
 			firstReconcileConditions := make([]metav1.Condition, len(ext.Status.Conditions))
 			copy(firstReconcileConditions, ext.Status.Conditions)
@@ -2421,7 +2461,7 @@ func TestSetDeprecationStatus_NoInfiniteReconcileLoop(t *testing.T) {
 				"First reconcile should have %d deprecation conditions", tt.expectConditionsCount)
 
 			// Second reconcile: should preserve lastTransitionTime (no changes)
-			controllers.SetDeprecationStatus(ext, tt.installedBundleName, tt.deprecation, tt.hasCatalogData)
+			controllers.SetDeprecationStatus(ext, tt.installedBundleName, controllers.DeprecationEvidence{Deprecation: tt.deprecation, Known: tt.hasCatalogData})
 
 			secondReconcileConditions := ext.Status.Conditions
 
@@ -2442,7 +2482,7 @@ func TestSetDeprecationStatus_NoInfiniteReconcileLoop(t *testing.T) {
 			}
 
 			// Third reconcile: verify it remains stable
-			controllers.SetDeprecationStatus(ext, tt.installedBundleName, tt.deprecation, tt.hasCatalogData)
+			controllers.SetDeprecationStatus(ext, tt.installedBundleName, controllers.DeprecationEvidence{Deprecation: tt.deprecation, Known: tt.hasCatalogData})
 
 			thirdReconcileConditions := ext.Status.Conditions
 			require.Len(t, thirdReconcileConditions, len(secondReconcileConditions),
@@ -2480,11 +2520,11 @@ func TestSetDeprecationStatus_StatusChangesOnlyWhenNeeded(t *testing.T) {
 	}
 
 	// First reconcile: add deprecation condition
-	controllers.SetDeprecationStatus(ext, "test.v1.0.0", deprecation, true)
+	controllers.SetDeprecationStatus(ext, "test.v1.0.0", controllers.DeprecationEvidence{Deprecation: deprecation, Known: true})
 	statusAfterFirstReconcile := ext.Status.DeepCopy()
 
 	// Second reconcile: same deprecation state
-	controllers.SetDeprecationStatus(ext, "test.v1.0.0", deprecation, true)
+	controllers.SetDeprecationStatus(ext, "test.v1.0.0", controllers.DeprecationEvidence{Deprecation: deprecation, Known: true})
 	statusAfterSecondReconcile := ext.Status.DeepCopy()
 
 	// Status should be semantically equal (DeepEqual would return true)
@@ -2492,7 +2532,7 @@ func TestSetDeprecationStatus_StatusChangesOnlyWhenNeeded(t *testing.T) {
 		"Status should not change when deprecation state is unchanged")
 
 	// Scenario 2: Deprecation is resolved (package no longer deprecated)
-	controllers.SetDeprecationStatus(ext, "test.v1.0.0", nil, true)
+	controllers.SetDeprecationStatus(ext, "test.v1.0.0", controllers.DeprecationEvidence{})
 	statusAfterResolution := ext.Status.DeepCopy()
 
 	// Status should have changed (conditions removed)
@@ -2500,11 +2540,59 @@ func TestSetDeprecationStatus_StatusChangesOnlyWhenNeeded(t *testing.T) {
 		"Status should change when deprecation is resolved")
 
 	// Scenario 3: Verify resolution is stable
-	controllers.SetDeprecationStatus(ext, "test.v1.0.0", nil, true)
+	controllers.SetDeprecationStatus(ext, "test.v1.0.0", controllers.DeprecationEvidence{})
 	statusAfterFourthReconcile := ext.Status.DeepCopy()
 
 	require.True(t, equality.Semantic.DeepEqual(statusAfterResolution, statusAfterFourthReconcile),
 		"Status should remain stable after deprecation is resolved")
+}
+
+// TestSetDeprecationStatus_SplitsEntriesByScope verifies that one
+// deprecation record carrying package-, channel-, and bundle-scoped
+// entries (the FBC olm.deprecations model) produces each scope's own
+// message on its own condition, with channel and bundle entries filtered
+// to the extension's desired channels and installed bundle.
+func TestSetDeprecationStatus_SplitsEntriesByScope(t *testing.T) {
+	ext := &ocv1.ClusterExtension{
+		ObjectMeta: metav1.ObjectMeta{Generation: 1},
+		Spec: ocv1.ClusterExtensionSpec{Source: ocv1.SourceConfig{
+			SourceType: ocv1.SourceTypeCatalog,
+			Catalog:    &ocv1.CatalogFilter{PackageName: "test", Channels: []string{"stable"}},
+		}},
+		Status: ocv1.ClusterExtensionStatus{Conditions: []metav1.Condition{}},
+	}
+	deprecation := &declcfg.Deprecation{
+		Entries: []declcfg.DeprecationEntry{
+			{Reference: declcfg.PackageScopedReference{Schema: declcfg.SchemaPackage}, Message: "package is deprecated"},
+			{Reference: declcfg.PackageScopedReference{Schema: declcfg.SchemaChannel, Name: "stable"}, Message: "channel stable is deprecated"},
+			{Reference: declcfg.PackageScopedReference{Schema: declcfg.SchemaChannel, Name: "alpha"}, Message: "channel alpha is deprecated"},
+			{Reference: declcfg.PackageScopedReference{Schema: declcfg.SchemaBundle, Name: "test.v1.0.0"}, Message: "bundle test.v1.0.0 is deprecated"},
+		},
+	}
+
+	controllers.SetDeprecationStatus(ext, "test.v1.0.0", controllers.DeprecationEvidence{Deprecation: deprecation, Known: true})
+
+	pkg := apimeta.FindStatusCondition(ext.Status.Conditions, ocv1.ClusterExtensionTypePackageDeprecated)
+	require.Equal(t, metav1.ConditionTrue, pkg.Status)
+	require.Equal(t, "package is deprecated", pkg.Message)
+
+	channel := apimeta.FindStatusCondition(ext.Status.Conditions, ocv1.ClusterExtensionTypeChannelDeprecated)
+	require.Equal(t, metav1.ConditionTrue, channel.Status)
+	require.Equal(t, "channel stable is deprecated", channel.Message)
+
+	bundle := apimeta.FindStatusCondition(ext.Status.Conditions, ocv1.ClusterExtensionTypeBundleDeprecated)
+	require.Equal(t, metav1.ConditionTrue, bundle.Status)
+	require.Equal(t, "bundle test.v1.0.0 is deprecated", bundle.Message)
+
+	// The aggregate Deprecated condition carries the package, desired
+	// channel, and installed bundle messages; the undesired channel's
+	// message is absent.
+	deprecated := apimeta.FindStatusCondition(ext.Status.Conditions, ocv1.ClusterExtensionTypeDeprecated)
+	require.Equal(t, metav1.ConditionTrue, deprecated.Status)
+	require.Contains(t, deprecated.Message, "package is deprecated")
+	require.Contains(t, deprecated.Message, "channel stable is deprecated")
+	require.Contains(t, deprecated.Message, "bundle test.v1.0.0 is deprecated")
+	require.NotContains(t, deprecated.Message, "channel alpha is deprecated")
 }
 
 // filterDeprecationConditions returns only the deprecation-related conditions
@@ -2635,7 +2723,7 @@ func TestResolutionFallbackToInstalledBundle(t *testing.T) {
 		resolveAttempt := 0
 		cl, reconciler := newClientAndReconciler(t, func(d *deps) {
 			// First reconcile: catalog available, second reconcile: catalog unavailable
-			d.Resolver = resolve.Func(func(_ context.Context, _ *ocv1.ClusterExtension, _ *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
+			d.Resolver = fakeResolver(func(_ context.Context, _ *ocv1.ClusterExtension, _ *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
 				resolveAttempt++
 				if resolveAttempt == 1 {
 					// First reconcile: catalog available, resolve to version 1.0.0
@@ -2732,7 +2820,7 @@ func TestResolutionFallbackToInstalledBundle(t *testing.T) {
 
 	t.Run("fails when version upgrade requested without catalog", func(t *testing.T) {
 		cl, reconciler := newClientAndReconciler(t, func(d *deps) {
-			d.Resolver = resolve.Func(func(_ context.Context, _ *ocv1.ClusterExtension, _ *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
+			d.Resolver = fakeResolver(func(_ context.Context, _ *ocv1.ClusterExtension, _ *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
 				return nil, nil, nil, fmt.Errorf("catalog unavailable")
 			})
 			d.RevisionStatesGetter = newMockRevisionStatesGetter(gomock.NewController(t), &controllers.RevisionStates{
@@ -2789,7 +2877,7 @@ func TestResolutionFallbackToInstalledBundle(t *testing.T) {
 		resolveAttempt := 0
 		cl, reconciler := newClientAndReconciler(t, func(d *deps) {
 			// First attempt: catalog unavailable, then becomes available
-			d.Resolver = resolve.Func(func(_ context.Context, _ *ocv1.ClusterExtension, _ *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
+			d.Resolver = fakeResolver(func(_ context.Context, _ *ocv1.ClusterExtension, _ *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
 				resolveAttempt++
 				if resolveAttempt == 1 {
 					// First reconcile: catalog unavailable
@@ -2884,7 +2972,7 @@ func TestResolutionFallbackToInstalledBundle(t *testing.T) {
 	t.Run("retries when catalogs exist but resolution fails", func(t *testing.T) {
 		cl, reconciler := newClientAndReconciler(t, func(d *deps) {
 			// Resolver fails (transient issue)
-			d.Resolver = resolve.Func(func(_ context.Context, _ *ocv1.ClusterExtension, _ *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
+			d.Resolver = fakeResolver(func(_ context.Context, _ *ocv1.ClusterExtension, _ *ocv1.BundleMetadata) (*declcfg.Bundle, *declcfg.VersionRelease, *declcfg.Deprecation, error) {
 				return nil, nil, nil, fmt.Errorf("transient catalog issue: cache stale")
 			})
 			d.RevisionStatesGetter = newMockRevisionStatesGetter(gomock.NewController(t), &controllers.RevisionStates{
@@ -2975,7 +3063,9 @@ func TestCheckCatalogsExist(t *testing.T) {
 			},
 		}
 
-		exists, err := controllers.CheckCatalogsExist(ctx, cl, ext)
+		source, err := controllers.NewCatalogSource(ext.Spec.Source.Catalog, nil, cl)
+		require.NoError(t, err)
+		exists, err := source.CheckCatalogsExist(ctx)
 		require.NoError(t, err)
 		require.False(t, exists, "should return false when no catalogs exist")
 	})
@@ -2996,7 +3086,9 @@ func TestCheckCatalogsExist(t *testing.T) {
 			},
 		}
 
-		exists, err := controllers.CheckCatalogsExist(ctx, cl, ext)
+		source, err := controllers.NewCatalogSource(ext.Spec.Source.Catalog, nil, cl)
+		require.NoError(t, err)
+		exists, err := source.CheckCatalogsExist(ctx)
 		require.NoError(t, err)
 		require.False(t, exists, "should return false when no catalogs exist (no selector)")
 	})
@@ -3017,7 +3109,9 @@ func TestCheckCatalogsExist(t *testing.T) {
 			},
 		}
 
-		exists, err := controllers.CheckCatalogsExist(ctx, cl, ext)
+		source, err := controllers.NewCatalogSource(ext.Spec.Source.Catalog, nil, cl)
+		require.NoError(t, err)
+		exists, err := source.CheckCatalogsExist(ctx)
 		require.NoError(t, err, "empty selector should not cause error")
 		require.False(t, exists, "should return false when no catalogs exist (empty selector)")
 	})
@@ -3046,7 +3140,9 @@ func TestCheckCatalogsExist(t *testing.T) {
 			},
 		}
 
-		exists, err := controllers.CheckCatalogsExist(ctx, cl, ext)
+		source, err := controllers.NewCatalogSource(ext.Spec.Source.Catalog, nil, cl)
+		require.NoError(t, err)
+		exists, err := source.CheckCatalogsExist(ctx)
 		require.Error(t, err, "should return error for invalid selector")
 		require.Contains(t, err.Error(), "invalid catalog selector")
 		require.False(t, exists)
