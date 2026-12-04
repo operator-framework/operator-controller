@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -31,6 +32,7 @@ import (
 	machinerytypes "pkg.package-operator.run/boxcutter/machinery/types"
 	"pkg.package-operator.run/boxcutter/ownerhandling"
 	"pkg.package-operator.run/boxcutter/probing"
+	"pkg.package-operator.run/boxcutter/validation"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -255,7 +257,7 @@ func (c *ClusterObjectSetReconciler) reconcile(ctx context.Context, cos *ocv1.Cl
 	// or a dependency CRD still propagating), and those inputs are not watched.
 	if verr := rres.GetValidationError(); verr != nil {
 		l.Error(fmt.Errorf("%w", verr), "preflight validation failed, retrying after 10s")
-		markAsNotReady(cos, ocv1.ClusterObjectSetReasonPreconditionsNotMet, fmt.Sprintf("A preflight check rejected the revision: %v.", verr))
+		markAsNotReady(cos, ocv1.ClusterObjectSetReasonPreconditionsNotMet, revisionPreflightMessage(verr))
 		return ctrl.Result{RequeueAfter: validationRetryInterval}, nil
 	}
 
@@ -381,6 +383,48 @@ func (c *ClusterObjectSetReconciler) reconcile(ctx context.Context, cos *ocv1.Cl
 	}
 
 	return ctrl.Result{}, nil
+}
+
+// revisionPreflightMessage lists each cross-phase duplicate once. Boxcutter
+// includes the same duplicate error under every phase that declares the object.
+func revisionPreflightMessage(err *validation.RevisionValidationError) string {
+	const prefix = "A preflight check rejected the revision: "
+	duplicates := make(map[machinerytypes.ObjectRef]string)
+	var other []string
+	for _, phase := range err.Phases {
+		remainingPhase := validation.PhaseValidationError{PhaseName: phase.PhaseName, PhaseError: phase.PhaseError}
+		for _, obj := range phase.Objects {
+			remainingObject := validation.ObjectValidationError{ObjectRef: obj.ObjectRef}
+			for _, cause := range obj.Errors {
+				dup, ok := errors.AsType[validation.PhaseObjectDuplicationError](cause)
+				if !ok || len(dup.PhaseNames) < 2 {
+					remainingObject.Errors = append(remainingObject.Errors, cause)
+					continue
+				}
+				ref := obj.ObjectRef
+				duplicates[ref] = fmt.Sprintf("%s %s is declared in multiple phases: %s", ref.Kind, ref.ObjectKey, strings.Join(dup.PhaseNames, ", "))
+			}
+			if len(remainingObject.Errors) > 0 {
+				remainingPhase.Objects = append(remainingPhase.Objects, remainingObject)
+			}
+		}
+		if remainingPhase.PhaseError != nil || len(remainingPhase.Objects) > 0 {
+			other = append(other, remainingPhase.Error())
+		}
+	}
+	if len(duplicates) == 0 {
+		return prefix + err.Error() + "."
+	}
+	message := prefix + strings.Join(slices.Sorted(maps.Values(duplicates)), "; ") + "."
+	if len(duplicates) == 1 {
+		message += " Declare it in only one phase."
+	} else {
+		message += " Declare each object in only one phase."
+	}
+	if len(other) > 0 {
+		message += " Other validation errors: " + strings.Join(other, "; ") + "."
+	}
+	return message
 }
 
 func (c *ClusterObjectSetReconciler) delete(ctx context.Context, cos *ocv1.ClusterObjectSet) (ctrl.Result, error) {

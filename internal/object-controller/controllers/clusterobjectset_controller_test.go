@@ -775,11 +775,47 @@ func Test_ClusterObjectSetReconciler_Reconcile_ValidationError_Retries(t *testin
 
 	testScheme := newScheme(t)
 	mockCtrl := gomock.NewController(t)
+	duplicate := validation.ObjectValidationError{
+		ObjectRef: machinerytypes.ObjectRef{
+			GroupVersionKind: corev1.SchemeGroupVersion.WithKind("ConfigMap"),
+			ObjectKey:        client.ObjectKey{Namespace: "default", Name: "demo"},
+		},
+		Errors: []error{validation.PhaseObjectDuplicationError{PhaseNames: []string{"first", "second"}}},
+	}
 
 	for _, tc := range []struct {
 		name           string
 		revisionResult machinery.RevisionResult
+		wantMessage    string
 	}{
+		{
+			name: "reports a cross-phase duplicate once",
+			revisionResult: newMockRevisionResult(mockCtrl, revisionResultConfig{
+				validationError: &validation.RevisionValidationError{
+					RevisionName:   "test-ext-1",
+					RevisionNumber: 1,
+					Phases: []validation.PhaseValidationError{
+						{PhaseName: "first", Objects: []validation.ObjectValidationError{duplicate}},
+						{PhaseName: "second", Objects: []validation.ObjectValidationError{duplicate}},
+					},
+				},
+			}),
+			wantMessage: "A preflight check rejected the revision: ConfigMap default/demo is declared in multiple phases: first, second. Declare it in only one phase.",
+		},
+		{
+			name: "retains unrelated errors when reporting a cross-phase duplicate",
+			revisionResult: newMockRevisionResult(mockCtrl, revisionResultConfig{
+				validationError: &validation.RevisionValidationError{
+					RevisionName:   "test-ext-1",
+					RevisionNumber: 1,
+					Phases: []validation.PhaseValidationError{
+						{PhaseName: "first", Objects: []validation.ObjectValidationError{duplicate}},
+						{PhaseName: "second", PhaseError: fmt.Errorf("some error"), Objects: []validation.ObjectValidationError{duplicate}},
+					},
+				},
+			}),
+			wantMessage: "A preflight check rejected the revision: ConfigMap default/demo is declared in multiple phases: first, second. Declare it in only one phase. Other validation errors: phase \"second\": some error.",
+		},
 		{
 			name: "retries on revision result validation error",
 			revisionResult: newMockRevisionResult(mockCtrl, revisionResultConfig{
@@ -813,6 +849,7 @@ func Test_ClusterObjectSetReconciler_Reconcile_ValidationError_Retries(t *testin
 					},
 				},
 			}),
+			wantMessage: `A preflight check rejected the revision: revision "test-ext-1" (1): phase "everything": some error, /v1, Kind=ConfigMap my-namespace/my-configmap: is not a config, is not a map.`,
 		},
 		{
 			name: "retries on revision result phase validation error",
@@ -887,6 +924,9 @@ func Test_ClusterObjectSetReconciler_Reconcile_ValidationError_Retries(t *testin
 			require.NotNil(t, cond)
 			require.Equal(t, metav1.ConditionFalse, cond.Status)
 			require.Equal(t, ocv1.ClusterObjectSetReasonPreconditionsNotMet, cond.Reason)
+			if tc.wantMessage != "" {
+				require.Equal(t, tc.wantMessage, cond.Message)
+			}
 		})
 	}
 }
