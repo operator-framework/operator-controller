@@ -466,10 +466,16 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.operator-framework.operator-controller.api.v1.ObjectCounts
   map:
     fields:
+    - name: colliding
+      type:
+        scalar: numeric
     - name: present
       type:
         scalar: numeric
     - name: ready
+      type:
+        scalar: numeric
+    - name: superseded
       type:
         scalar: numeric
     - name: synced

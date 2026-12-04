@@ -227,7 +227,7 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 		assert.Equal(t, ocv1.PhaseStatusSuperseded, cos.Status.ObservedPhases[0].Status)
 	})
 
-	t.Run("collision object is not counted as Present and phase reports Reconciling", func(t *testing.T) {
+	t.Run("collision object is counted as Colliding but not Present and phase reports Reconciling", func(t *testing.T) {
 		cos := cosWithPhaseObjects(struct {
 			name    string
 			objects int
@@ -243,8 +243,40 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 		}
 		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
 		require.NotNil(t, cos.Status.ObservedPhases)
-		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(1)), Present: ptr.To(int64(0)), Synced: ptr.To(int64(0)), Ready: ptr.To(int64(0))}, cos.Status.ObjectCounts)
+		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(1)), Present: ptr.To(int64(0)), Synced: ptr.To(int64(0)), Ready: ptr.To(int64(0)), Superseded: ptr.To(int64(0)), Colliding: ptr.To(int64(1))}, cos.Status.ObjectCounts)
 		assert.Equal(t, ocv1.PhaseStatusReconciling, cos.Status.ObservedPhases[0].Status)
+	})
+
+	t.Run("collision in a paused later phase is counted as Colliding", func(t *testing.T) {
+		// A collision does not resolve by rolling out earlier phases, so it is counted
+		// even while its phase is only observed read-only.
+		cos := cosWithPhaseObjects(
+			struct {
+				name    string
+				objects int
+			}{"p1", 1},
+			struct {
+				name    string
+				objects int
+			}{"p2", 1},
+		)
+		result := &fakeRevisionResult{
+			phases: []machinery.PhaseResult{
+				&fakePhaseResult{name: "p1", complete: false, objects: []machinery.ObjectResult{
+					&fakeObjectResult{obj: obj, complete: false, action: machinery.ActionIdle},
+				}},
+				&fakePhaseResult{name: "p2", complete: false, objects: []machinery.ObjectResult{
+					&fakeCollisionResult{
+						fakeObjectResult: fakeObjectResult{obj: obj, complete: false, paused: true, probes: boxcuttertypes.ProbeResultContainer{}},
+					},
+				}},
+			},
+		}
+		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
+		require.Len(t, cos.Status.ObservedPhases, 2)
+		assert.Equal(t, ocv1.PhaseStatusPending, cos.Status.ObservedPhases[1].Status)
+		// p1: Present1,Synced1 — p2: Colliding1
+		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(2)), Present: ptr.To(int64(1)), Synced: ptr.To(int64(1)), Ready: ptr.To(int64(0)), Superseded: ptr.To(int64(0)), Colliding: ptr.To(int64(1))}, cos.Status.ObjectCounts)
 	})
 
 	t.Run("complete phase reports Ready with full counts", func(t *testing.T) {
@@ -262,7 +294,7 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 		}
 		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
 		assert.Equal(t, ocv1.PhaseStatusReady, cos.Status.ObservedPhases[0].Status)
-		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(2)), Present: ptr.To(int64(2)), Synced: ptr.To(int64(2)), Ready: ptr.To(int64(2))}, cos.Status.ObjectCounts)
+		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(2)), Present: ptr.To(int64(2)), Synced: ptr.To(int64(2)), Ready: ptr.To(int64(2)), Superseded: ptr.To(int64(0)), Colliding: ptr.To(int64(0))}, cos.Status.ObjectCounts)
 	})
 
 	t.Run("all idle objects reports Stabilizing", func(t *testing.T) {
@@ -280,7 +312,7 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 		}
 		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
 		assert.Equal(t, ocv1.PhaseStatusStabilizing, cos.Status.ObservedPhases[0].Status)
-		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(2)), Present: ptr.To(int64(2)), Synced: ptr.To(int64(2)), Ready: ptr.To(int64(1))}, cos.Status.ObjectCounts)
+		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(2)), Present: ptr.To(int64(2)), Synced: ptr.To(int64(2)), Ready: ptr.To(int64(1)), Superseded: ptr.To(int64(0)), Colliding: ptr.To(int64(0))}, cos.Status.ObjectCounts)
 	})
 
 	t.Run("write actions (Created, Updated, Recovered) count as Synced for non-paused objects", func(t *testing.T) {
@@ -301,7 +333,7 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 		}
 		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
 		assert.Equal(t, ocv1.PhaseStatusStabilizing, cos.Status.ObservedPhases[0].Status)
-		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(3)), Present: ptr.To(int64(3)), Synced: ptr.To(int64(3)), Ready: ptr.To(int64(0))}, cos.Status.ObjectCounts)
+		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(3)), Present: ptr.To(int64(3)), Synced: ptr.To(int64(3)), Ready: ptr.To(int64(0)), Superseded: ptr.To(int64(0)), Colliding: ptr.To(int64(0))}, cos.Status.ObjectCounts)
 	})
 
 	t.Run("all-paused phase reports Pending with write actions not counted as Synced", func(t *testing.T) {
@@ -324,7 +356,7 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 		// isPaused=true → default case → Pending (read-only while earlier phase is rolling out)
 		assert.Equal(t, ocv1.PhaseStatusPending, cos.Status.ObservedPhases[0].Status)
 		// ActionUpdated+paused: Present; ActionRecovered+paused: Present; ActionCreated+paused: nothing
-		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(3)), Present: ptr.To(int64(2)), Synced: ptr.To(int64(0)), Ready: ptr.To(int64(0))}, cos.Status.ObjectCounts)
+		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(3)), Present: ptr.To(int64(2)), Synced: ptr.To(int64(0)), Ready: ptr.To(int64(0)), Superseded: ptr.To(int64(0)), Colliding: ptr.To(int64(0))}, cos.Status.ObjectCounts)
 	})
 
 	t.Run("phase with paused objects from blocked preceding phase reports Pending", func(t *testing.T) {
@@ -355,7 +387,7 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 		require.Len(t, cos.Status.ObservedPhases, 2)
 		assert.Equal(t, ocv1.PhaseStatusPending, cos.Status.ObservedPhases[1].Status)
 		// p1: Total2,Present2,Synced2,Ready2 — p2: Total3,Present2,Synced1,Ready1
-		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(5)), Present: ptr.To(int64(4)), Synced: ptr.To(int64(3)), Ready: ptr.To(int64(3))}, cos.Status.ObjectCounts)
+		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(5)), Present: ptr.To(int64(4)), Synced: ptr.To(int64(3)), Ready: ptr.To(int64(3)), Superseded: ptr.To(int64(0)), Colliding: ptr.To(int64(0))}, cos.Status.ObjectCounts)
 		assert.Len(t, cos.Status.ObservedPhases[1].ObjectDetails, 2)
 	})
 
@@ -393,6 +425,8 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
 		assert.Equal(t, ocv1.PhaseStatusSuperseded, cos.Status.ObservedPhases[0].Status)
 		assert.Empty(t, cos.Status.ObservedPhases[0].ObjectDetails)
+		// Objects adopted by a newer revision count as Present and Superseded, but not Synced.
+		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(2)), Present: ptr.To(int64(2)), Synced: ptr.To(int64(0)), Ready: ptr.To(int64(0)), Superseded: ptr.To(int64(2)), Colliding: ptr.To(int64(0))}, cos.Status.ObjectCounts)
 	})
 
 	t.Run("Stabilizing phase populates objectDetails", func(t *testing.T) {
@@ -430,6 +464,7 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
 		assert.Equal(t, ocv1.PhaseStatusReconciling, cos.Status.ObservedPhases[0].Status)
 		assert.Len(t, cos.Status.ObservedPhases[0].ObjectDetails, 1)
+		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(2)), Present: ptr.To(int64(2)), Synced: ptr.To(int64(1)), Ready: ptr.To(int64(0)), Superseded: ptr.To(int64(1)), Colliding: ptr.To(int64(0))}, cos.Status.ObjectCounts)
 	})
 
 	t.Run("ActionProgressed objects are excluded from objectDetails", func(t *testing.T) {
@@ -476,7 +511,7 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 		}
 		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
 		// p1: Total=2,Present=2,Synced=2,Ready=2 — p2: Total=3,Present=1,Synced=1,Ready=0
-		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(5)), Present: ptr.To(int64(3)), Synced: ptr.To(int64(3)), Ready: ptr.To(int64(2))}, cos.Status.ObjectCounts)
+		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(5)), Present: ptr.To(int64(3)), Synced: ptr.To(int64(3)), Ready: ptr.To(int64(2)), Superseded: ptr.To(int64(0)), Colliding: ptr.To(int64(0))}, cos.Status.ObjectCounts)
 	})
 }
 
@@ -499,7 +534,7 @@ func TestUpdateObservedPhasesForTeardown(t *testing.T) {
 		phase := cos.Status.ObservedPhases[0]
 		assert.Equal(t, ocv1.PhaseStatusArchiving, phase.Status)
 		assert.Equal(t, "removing all phase objects owned by this object set", phase.Message)
-		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(3)), Present: ptr.To(int64(2)), Synced: ptr.To(int64(0)), Ready: ptr.To(int64(0))}, cos.Status.ObjectCounts)
+		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(3)), Present: ptr.To(int64(2)), Synced: ptr.To(int64(0)), Ready: ptr.To(int64(0)), Superseded: ptr.To(int64(0)), Colliding: ptr.To(int64(0))}, cos.Status.ObjectCounts)
 		assert.Len(t, phase.ObjectDetails, 2)
 	})
 
@@ -545,7 +580,7 @@ func TestUpdateObservedPhasesForTeardown(t *testing.T) {
 		require.Len(t, cos.Status.ObservedPhases, 1)
 		phase := cos.Status.ObservedPhases[0]
 		assert.Equal(t, ocv1.PhaseStatusArchived, phase.Status)
-		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(5)), Present: ptr.To(int64(0)), Synced: ptr.To(int64(0)), Ready: ptr.To(int64(0))}, cos.Status.ObjectCounts)
+		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(5)), Present: ptr.To(int64(0)), Synced: ptr.To(int64(0)), Ready: ptr.To(int64(0)), Superseded: ptr.To(int64(0)), Colliding: ptr.To(int64(0))}, cos.Status.ObjectCounts)
 
 		assert.Empty(t, phase.ObjectDetails)
 	})
@@ -595,7 +630,7 @@ func TestUpdateObservedPhasesForTeardown(t *testing.T) {
 		assert.Empty(t, phases[2].ObjectDetails)
 
 		// aggregate
-		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(9)), Present: ptr.To(int64(4)), Synced: ptr.To(int64(0)), Ready: ptr.To(int64(0))}, cos.Status.ObjectCounts)
+		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(9)), Present: ptr.To(int64(4)), Synced: ptr.To(int64(0)), Ready: ptr.To(int64(0)), Superseded: ptr.To(int64(0)), Colliding: ptr.To(int64(0))}, cos.Status.ObjectCounts)
 	})
 
 	t.Run("phase absent from GetPhases retains its previous status", func(t *testing.T) {
