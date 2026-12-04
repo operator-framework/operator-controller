@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -40,6 +41,8 @@ func RegisterSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" reports phase "([^"]+)" with status ([[:alnum:]]+)$`, ClusterObjectSetReportsPhaseStatus)
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" reports phase "([^"]+)" object ([[:alnum:]]+)/(\S+) with ownership ([[:alnum:]]+)$`, ClusterObjectSetReportsPhaseObjectOwnership)
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" reports phase "([^"]+)" object ([[:alnum:]]+)/(\S+) with a (False|Unknown) probe$`, ClusterObjectSetReportsPhaseObjectProbe)
+	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" reports phase "([^"]+)" object (\S+) ([[:alnum:]]+) ([^/\s]+)/(\S+) with validation error:$`, ClusterObjectSetReportsPhaseObjectValidationError)
+	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" reports phase "([^"]+)" without object validation errors$`, ClusterObjectSetReportsPhaseWithoutObjectValidationErrors)
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" is archived$`, ClusterObjectSetIsArchived)
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" is eventually deleted$`, ClusterObjectSetIsEventuallyDeleted)
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" reports aggregate object counts: total=(\d+), present=(\d+), synced=(\d+), ready=(\d+)$`, ClusterObjectSetHasAggregateObjectCounts)
@@ -333,6 +336,29 @@ func ClusterObjectSetReportsPhaseObjectProbe(ctx context.Context, cosName, phase
 			}
 		}
 		return false
+	})
+	return nil
+}
+
+// ClusterObjectSetReportsPhaseObjectValidationError waits for the named object
+// in the named phase to report the given preflight error.
+func ClusterObjectSetReportsPhaseObjectValidationError(ctx context.Context, cosName, phaseName, apiVersion, kind, namespace, name string, msg *godog.DocString) error {
+	scenario := shared.Scenario(ctx)
+	namespace = shared.SubstituteScenarioVars(namespace, scenario)
+	message := shared.SubstituteScenarioVars(strings.TrimSpace(msg.Content), scenario)
+	phaseObjectMatches(ctx, cosName, phaseName, kind, name, func(obj ocv1.ObjectStatus) bool {
+		return obj.Object.APIVersion == apiVersion && obj.Object.Namespace == namespace && slices.Contains(obj.ValidationErrors, message)
+	})
+	return nil
+}
+
+// ClusterObjectSetReportsPhaseWithoutObjectValidationErrors checks that no
+// entry in the phase carries a preflight error.
+func ClusterObjectSetReportsPhaseWithoutObjectValidationErrors(ctx context.Context, cosName, phaseName string) error {
+	observedPhaseMatches(ctx, cosName, phaseName, func(phase ocv1.ObservedPhase) bool {
+		return !slices.ContainsFunc(phase.ObjectDetails, func(obj ocv1.ObjectStatus) bool {
+			return len(obj.ValidationErrors) > 0
+		})
 	})
 	return nil
 }

@@ -1,13 +1,18 @@
 package status
 
 import (
+	"fmt"
 	"maps"
+	"regexp"
 	"slices"
+	"strings"
+	"unicode/utf8"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	kubevalidation "k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/utils/ptr"
 	"pkg.package-operator.run/boxcutter/machinery"
 	"pkg.package-operator.run/boxcutter/machinery/types"
@@ -76,16 +81,16 @@ func UpdateObservedPhasesForReconcile(objSet *ocv1.ClusterObjectSet, rres machin
 			Ready:   new(int64(0)),
 		}
 
-		if pres.GetValidationError() != nil {
+		if validationErr := pres.GetValidationError(); validationErr != nil {
 			if !precedingPhasesComplete {
 				observedPhase.Status = ocv1.PhaseStatusPending
 				observedPhase.Message = "waiting for earlier phases to complete"
-			} else if isRecoverablePhaseValidation(pres.GetValidationError()) {
-				observedPhase.Status = ocv1.PhaseStatusPreconditionsNotMet
-				observedPhase.Message = truncateMessage(pres.GetValidationError().Error())
 			} else {
 				observedPhase.Status = ocv1.PhaseStatusInvalidSpecification
-				observedPhase.Message = truncateMessage(pres.GetValidationError().Error())
+				if isRecoverablePhaseValidation(validationErr) {
+					observedPhase.Status = ocv1.PhaseStatusPreconditionsNotMet
+				}
+				observedPhase.ObjectDetails, observedPhase.Message = phaseValidationDetails(validationErr)
 			}
 			// A validation-error phase is not complete; record that for subsequent phases.
 			precedingPhasesComplete = false
@@ -259,8 +264,8 @@ func progressionProbePasses(obj machinery.ObjectResult) bool {
 	return !ok || result.Status == types.ProbeStatusTrue
 }
 
-// maxProbeMessages is the maximum number of messages in an ObjectProbeResult.
-const maxProbeMessages = 18
+// maxDetailMessages is the maximum number of messages per probe result or object validation failure.
+const maxDetailMessages = 18
 
 // objectEntry returns obj's objectDetails entry and true when obj has at least one
 // reportable fact: an ownership it does not hold (Colliding or Superseded), or
@@ -313,16 +318,67 @@ func objectReference(gvk schema.GroupVersionKind, namespace, name string) ocv1.O
 	}
 }
 
+// phaseValidationDetails separates object validation failures from errors that
+// can only be reported in the phase message.
+func phaseValidationDetails(validationErr *validation.PhaseValidationError) ([]ocv1.ObjectStatus, string) {
+	var details []ocv1.ObjectStatus
+	var phaseMessages []string
+	if validationErr.PhaseError != nil {
+		phaseMessages = append(phaseMessages, validationErr.PhaseError.Error())
+	}
+	for _, objErr := range validationErr.Objects {
+		ref := objectReference(objErr.ObjectRef.GroupVersionKind, objErr.ObjectRef.Namespace, objErr.ObjectRef.Name)
+		if !validStatusObjectReference(ref) {
+			// Validation can fail because the identity itself is malformed. Keep
+			// that context without writing a reference the status schema rejects.
+			phaseMessages = append(phaseMessages, objErr.Error())
+			continue
+		}
+		var messages []string
+		for _, err := range objErr.Errors {
+			if message := err.Error(); message != "" {
+				messages = append(messages, message)
+			}
+		}
+		if len(messages) != 0 {
+			details = append(details, ocv1.ObjectStatus{Object: ref, ValidationErrors: boundedMessages(messages)})
+		}
+	}
+	if len(details) > 0 {
+		summary := "Preflight validation failed for 1 object."
+		if len(details) > 1 {
+			summary = fmt.Sprintf("Preflight validation failed for %d objects.", len(details))
+		}
+		phaseMessages = append(phaseMessages, summary)
+	}
+	return details, truncateMessage(strings.Join(phaseMessages, " "))
+}
+
+var (
+	statusAPIVersionPattern = regexp.MustCompile(`^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[a-z]([-a-z0-9]*[a-z0-9])?$`)
+	statusKindPattern       = regexp.MustCompile(`^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$`)
+)
+
+// validStatusObjectReference mirrors the ObjectReference schema. Unlike
+// successfully observed objects, failed preflight objects may not satisfy it.
+func validStatusObjectReference(ref ocv1.ObjectReference) bool {
+	return len(ref.APIVersion) <= 317 && statusAPIVersionPattern.MatchString(ref.APIVersion) &&
+		len(ref.Kind) <= 63 && statusKindPattern.MatchString(ref.Kind) &&
+		(ref.Namespace == "" || len(kubevalidation.IsDNS1123Label(ref.Namespace)) == 0) &&
+		ref.Name != "" && utf8.RuneCountInString(ref.Name) <= 253 &&
+		ref.Name != "." && ref.Name != ".." && !strings.ContainsAny(ref.Name, "/%")
+}
+
 // boundedMessages truncates messages to the API limits: each message to
-// maxMessageLength runes, and at most maxProbeMessages messages, the last
+// maxMessageLength runes, and at most maxDetailMessages messages, the last
 // noting that others were removed.
 func boundedMessages(messages []string) []string {
 	var out []string
 	for _, m := range messages {
 		out = append(out, truncateMessage(m))
 	}
-	if len(out) > maxProbeMessages {
-		out = append(out[:maxProbeMessages-1], "additional messages were removed for size constraints")
+	if len(out) > maxDetailMessages {
+		out = append(out[:maxDetailMessages-1], "additional messages were removed for size constraints")
 	}
 	return out
 }

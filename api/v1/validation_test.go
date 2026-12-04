@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -425,10 +427,11 @@ func TestClusterObjectSetObservedPhaseValidation(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name        string
-		cosName     string
-		phase       ObservedPhase
-		wantInvalid string
+		name             string
+		cosName          string
+		phase            ObservedPhase
+		validationErrors []string // Sent explicitly, including an empty list.
+		wantInvalid      string
 	}{
 		{
 			name:    "entry with probes and ownership is valid",
@@ -445,6 +448,26 @@ func TestClusterObjectSetObservedPhaseValidation(t *testing.T) {
 			phase:   withEntry(ObjectStatus{Object: cmRef(), Deletion: ObjectDeletionAwaitingDeletion}),
 		},
 		{
+			name:             "entry with only validation errors is valid",
+			cosName:          "cos-phase-validation-1",
+			phase:            withEntry(ObjectStatus{Object: cmRef()}),
+			validationErrors: []string{"namespace missing"},
+		},
+		{
+			name:             "empty validation errors list is rejected",
+			cosName:          "cos-phase-empty-errors-1",
+			phase:            withEntry(ObjectStatus{Object: cmRef()}),
+			validationErrors: []string{},
+			wantInvalid:      "at least 1 items",
+		},
+		{
+			name:             "oversized validation errors list is rejected",
+			cosName:          "cos-phase-many-errors-1",
+			phase:            withEntry(ObjectStatus{Object: cmRef()}),
+			validationErrors: strings.Fields(strings.Repeat("error ", 19)),
+			wantInvalid:      "at most 18 items",
+		},
+		{
 			name:    "ObjectCollision status is valid",
 			cosName: "cos-phase-collision-1",
 			phase:   ObservedPhase{Status: PhaseStatusObjectCollision},
@@ -456,10 +479,10 @@ func TestClusterObjectSetObservedPhaseValidation(t *testing.T) {
 			wantInvalid: "Unsupported value",
 		},
 		{
-			name:        "entry without probeResults, ownership, or deletion is rejected",
+			name:        "entry without any per-object detail is rejected",
 			cosName:     "cos-phase-empty-1",
 			phase:       withEntry(ObjectStatus{Object: cmRef()}),
-			wantInvalid: "at least one of probeResults, ownership, or deletion must be set",
+			wantInvalid: "at least one of probeResults, ownership, deletion, or validationErrors must be set",
 		},
 		{
 			name:    "probe types must be unique",
@@ -530,7 +553,20 @@ func TestClusterObjectSetObservedPhaseValidation(t *testing.T) {
 			phase.Digest = "sha256:abc123"
 			phase.LastTransitionTime = metav1.Now()
 			cos.Status.ObservedPhases = []ObservedPhase{phase}
-			err := c.Status().Update(t.Context(), cos)
+			var err error
+			if tc.validationErrors == nil {
+				err = c.Status().Update(t.Context(), cos)
+			} else {
+				payload, marshalErr := json.Marshal(phase)
+				require.NoError(t, marshalErr)
+				var raw map[string]any
+				require.NoError(t, json.Unmarshal(payload, &raw))
+				entries := raw["objectDetails"].([]any)
+				entries[0].(map[string]any)["validationErrors"] = tc.validationErrors
+				patch, marshalErr := json.Marshal(map[string]any{"status": map[string]any{"observedPhases": []any{raw}}})
+				require.NoError(t, marshalErr)
+				err = c.Status().Patch(t.Context(), cos, client.RawPatch(types.MergePatchType, patch))
+			}
 			if tc.wantInvalid == "" {
 				require.NoError(t, err)
 				return

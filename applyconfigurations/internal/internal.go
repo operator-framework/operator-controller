@@ -546,6 +546,12 @@ var schemaYAML = typed.YAMLObject(`types:
           elementRelationship: associative
           keys:
           - type
+    - name: validationErrors
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: atomic
 - name: com.github.operator-framework.operator-controller.api.v1.ObjectType
   scalar: string
 - name: com.github.operator-framework.operator-controller.api.v1.ObservedPhase

@@ -694,11 +694,12 @@ type ObservedPhase struct {
 
 	// objectDetails reports per-object facts for objects with current problems or
 	// notable ownership; it is not a full object inventory. An object is listed
-	// when it has progression probes that are not passing (objects in phases that
-	// are waiting for an earlier phase excluded), when this ClusterObjectSet cannot
-	// take ownership of it (including in phases that are waiting), when it has been
-	// adopted by a newer ClusterObjectSet, or when it awaits deletion in the active
-	// teardown phase. Entries are removed when those facts no longer apply.
+	// when it fails preflight validation or has progression probes that are not
+	// passing, except in phases waiting for an earlier phase. Objects are also
+	// listed when this ClusterObjectSet cannot take ownership of them (even in
+	// waiting phases), when a newer ClusterObjectSet has adopted them, or when
+	// they await deletion in the active teardown phase. Entries are removed when
+	// those facts no longer apply.
 	// At most 50 entries, matching the maximum number of objects per phase.
 	// +kubebuilder:validation:MaxItems=50
 	// +listType=atomic
@@ -741,8 +742,8 @@ type ObjectCounts struct {
 // ObjectStatus reports observed facts about an object with current problems or
 // notable ownership. The object may be missing or controlled by a conflicting
 // owner; it is not necessarily managed by this ClusterObjectSet. At least one of
-// probeResults, ownership, or deletion is set.
-// +kubebuilder:validation:XValidation:rule="has(self.probeResults) || has(self.ownership) || has(self.deletion)",message="at least one of probeResults, ownership, or deletion must be set"
+// probeResults, ownership, deletion, or validationErrors is set.
+// +kubebuilder:validation:XValidation:rule="has(self.probeResults) || has(self.ownership) || has(self.deletion) || has(self.validationErrors)",message="at least one of probeResults, ownership, deletion, or validationErrors must be set"
 type ObjectStatus struct {
 	// object identifies the object by apiVersion, kind, namespace, and name,
 	// matching the declared object manifest.
@@ -775,6 +776,18 @@ type ObjectStatus struct {
 	// Omitted when the object is not being torn down.
 	// +optional
 	Deletion ObjectDeletion `json:"deletion,omitempty"`
+
+	// validationErrors contains human-readable explanations of why the object
+	// failed preflight validation. Consumers must not parse these messages.
+	// Omitted when the object has no reportable preflight errors, including
+	// when the phase is waiting for an earlier phase.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=18
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=1024
+	// +listType=atomic
+	// +optional
+	ValidationErrors []string `json:"validationErrors,omitempty"`
 }
 
 // ObjectReference identifies an object by apiVersion, kind, namespace, and name,

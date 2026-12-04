@@ -80,11 +80,12 @@ type ObservedPhaseApplyConfiguration struct {
 	LastTransitionTime *metav1.Time `json:"lastTransitionTime,omitempty"`
 	// objectDetails reports per-object facts for objects with current problems or
 	// notable ownership; it is not a full object inventory. An object is listed
-	// when it has progression probes that are not passing (objects in phases that
-	// are waiting for an earlier phase excluded), when this ClusterObjectSet cannot
-	// take ownership of it (including in phases that are waiting), when it has been
-	// adopted by a newer ClusterObjectSet, or when it awaits deletion in the active
-	// teardown phase. Entries are removed when those facts no longer apply.
+	// when it fails preflight validation or has progression probes that are not
+	// passing, except in phases waiting for an earlier phase. Objects are also
+	// listed when this ClusterObjectSet cannot take ownership of them (even in
+	// waiting phases), when a newer ClusterObjectSet has adopted them, or when
+	// they await deletion in the active teardown phase. Entries are removed when
+	// those facts no longer apply.
 	// At most 50 entries, matching the maximum number of objects per phase.
 	ObjectDetails []ObjectStatusApplyConfiguration `json:"objectDetails,omitempty"`
 }

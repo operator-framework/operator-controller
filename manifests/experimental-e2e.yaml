@@ -2926,18 +2926,19 @@ spec:
                       description: |-
                         objectDetails reports per-object facts for objects with current problems or
                         notable ownership; it is not a full object inventory. An object is listed
-                        when it has progression probes that are not passing (objects in phases that
-                        are waiting for an earlier phase excluded), when this ClusterObjectSet cannot
-                        take ownership of it (including in phases that are waiting), when it has been
-                        adopted by a newer ClusterObjectSet, or when it awaits deletion in the active
-                        teardown phase. Entries are removed when those facts no longer apply.
+                        when it fails preflight validation or has progression probes that are not
+                        passing, except in phases waiting for an earlier phase. Objects are also
+                        listed when this ClusterObjectSet cannot take ownership of them (even in
+                        waiting phases), when a newer ClusterObjectSet has adopted them, or when
+                        they await deletion in the active teardown phase. Entries are removed when
+                        those facts no longer apply.
                         At most 50 entries, matching the maximum number of objects per phase.
                       items:
                         description: |-
                           ObjectStatus reports observed facts about an object with current problems or
                           notable ownership. The object may be missing or controlled by a conflicting
                           owner; it is not necessarily managed by this ClusterObjectSet. At least one of
-                          probeResults, ownership, or deletion is set.
+                          probeResults, ownership, deletion, or validationErrors is set.
                         properties:
                           deletion:
                             description: |-
@@ -3065,13 +3066,28 @@ spec:
                             x-kubernetes-list-map-keys:
                             - type
                             x-kubernetes-list-type: map
+                          validationErrors:
+                            description: |-
+                              validationErrors contains human-readable explanations of why the object
+                              failed preflight validation. Consumers must not parse these messages.
+                              Omitted when the object has no reportable preflight errors, including
+                              when the phase is waiting for an earlier phase.
+                            items:
+                              maxLength: 1024
+                              minLength: 1
+                              type: string
+                            maxItems: 18
+                            minItems: 1
+                            type: array
+                            x-kubernetes-list-type: atomic
                         required:
                         - object
                         type: object
                         x-kubernetes-validations:
-                        - message: at least one of probeResults, ownership, or deletion
-                            must be set
+                        - message: at least one of probeResults, ownership, deletion,
+                            or validationErrors must be set
                           rule: has(self.probeResults) || has(self.ownership) || has(self.deletion)
+                            || has(self.validationErrors)
                       maxItems: 50
                       type: array
                       x-kubernetes-list-type: atomic

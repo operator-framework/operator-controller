@@ -3,6 +3,7 @@ package status
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	ocv1 "github.com/operator-framework/operator-controller/api/v1"
 )
@@ -35,13 +36,13 @@ func DeriveReadyCondition(phases []ocv1.ObservedPhase) ReadyOutcome {
 		case ocv1.PhaseStatusPreconditionsNotMet:
 			return ReadyOutcome{
 				Reason:  ocv1.ClusterObjectSetReasonPreconditionsNotMet,
-				Message: fmt.Sprintf("A preflight check rejected phase %q: %s.", phase.Name, phase.Message),
+				Message: phaseValidationConditionMessage(phase),
 				Retry:   true,
 			}
 		case ocv1.PhaseStatusInvalidSpecification:
 			return ReadyOutcome{
 				Reason:  ocv1.ClusterObjectSetReasonInvalidSpecification,
-				Message: fmt.Sprintf("A preflight check rejected phase %q: %s.", phase.Name, phase.Message),
+				Message: phaseValidationConditionMessage(phase),
 				Retry:   true,
 			}
 		case ocv1.PhaseStatusObjectCollision:
@@ -79,6 +80,31 @@ func DeriveReadyCondition(phases []ocv1.ObservedPhase) ReadyOutcome {
 		msg = fmt.Sprintf("%d object(s) are not yet ready.", notReady)
 	}
 	return ReadyOutcome{Reason: ocv1.ClusterObjectSetReasonObjectsNotReady, Message: msg}
+}
+
+// phaseValidationConditionMessage names the phase and includes a concrete
+// failure when available, so users can act on the condition alone.
+func phaseValidationConditionMessage(phase ocv1.ObservedPhase) string {
+	detail := phase.Message
+	for _, obj := range phase.ObjectDetails {
+		if len(obj.ValidationErrors) == 0 {
+			continue
+		}
+		name := obj.Object.Name
+		if obj.Object.Namespace != "" {
+			name = obj.Object.Namespace + "/" + name
+		}
+		detail = fmt.Sprintf("%s %s: %s", obj.Object.Kind, name, obj.ValidationErrors[0])
+		break
+	}
+	message := fmt.Sprintf("A preflight check rejected phase %q", phase.Name)
+	if detail != "" {
+		message += ": " + detail
+	}
+	if !strings.HasSuffix(message, ".") {
+		message += "."
+	}
+	return message
 }
 
 // countObjects counts the phase's objectDetails entries matching match.

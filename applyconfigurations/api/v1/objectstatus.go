@@ -28,7 +28,7 @@ import (
 // ObjectStatus reports observed facts about an object with current problems or
 // notable ownership. The object may be missing or controlled by a conflicting
 // owner; it is not necessarily managed by this ClusterObjectSet. At least one of
-// probeResults, ownership, or deletion is set.
+// probeResults, ownership, deletion, or validationErrors is set.
 type ObjectStatusApplyConfiguration struct {
 	// object identifies the object by apiVersion, kind, namespace, and name,
 	// matching the declared object manifest.
@@ -51,6 +51,11 @@ type ObjectStatusApplyConfiguration struct {
 	//
 	// Omitted when the object is not being torn down.
 	Deletion *apiv1.ObjectDeletion `json:"deletion,omitempty"`
+	// validationErrors contains human-readable explanations of why the object
+	// failed preflight validation. Consumers must not parse these messages.
+	// Omitted when the object has no reportable preflight errors, including
+	// when the phase is waiting for an earlier phase.
+	ValidationErrors []string `json:"validationErrors,omitempty"`
 }
 
 // ObjectStatusApplyConfiguration constructs a declarative configuration of the ObjectStatus type for use with
@@ -93,5 +98,15 @@ func (b *ObjectStatusApplyConfiguration) WithOwnership(value apiv1.ObjectOwnersh
 // If called multiple times, the Deletion field is set to the value of the last call.
 func (b *ObjectStatusApplyConfiguration) WithDeletion(value apiv1.ObjectDeletion) *ObjectStatusApplyConfiguration {
 	b.Deletion = &value
+	return b
+}
+
+// WithValidationErrors adds the given value to the ValidationErrors field in the declarative configuration
+// and returns the receiver, so that objects can be build by chaining "With" function invocations.
+// If called multiple times, values provided by each call will be appended to the ValidationErrors field.
+func (b *ObjectStatusApplyConfiguration) WithValidationErrors(values ...string) *ObjectStatusApplyConfiguration {
+	for i := range values {
+		b.ValidationErrors = append(b.ValidationErrors, values[i])
+	}
 	return b
 }

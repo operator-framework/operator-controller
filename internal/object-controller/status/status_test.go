@@ -21,6 +21,54 @@ import (
 	ocv1 "github.com/operator-framework/operator-controller/api/v1"
 )
 
+func TestPhaseValidationDetails(t *testing.T) {
+	manyErrors := make([]error, 19)
+	manyErrors[0] = fmt.Errorf("%s", strings.Repeat("é", 1025))
+	for i := 1; i < len(manyErrors); i++ {
+		manyErrors[i] = fmt.Errorf("invalid field")
+	}
+	boundedErrors := make([]string, 18)
+	boundedErrors[0] = strings.Repeat("é", 1024)
+	for i := 1; i < len(boundedErrors)-1; i++ {
+		boundedErrors[i] = "invalid field"
+	}
+	boundedErrors[17] = "additional messages were removed for size constraints"
+
+	for _, tc := range []struct {
+		name        string
+		failure     validation.PhaseValidationError
+		wantDetails []ocv1.ObjectStatus
+		wantMessage string
+	}{
+		{
+			name: "invalid identity can only be reported in the phase message",
+			failure: validation.PhaseValidationError{PhaseName: "resources", Objects: []validation.ObjectValidationError{{
+				ObjectRef: boxcuttertypes.ObjectRef{GroupVersionKind: schema.GroupVersionKind{Version: "v1"}},
+				Errors:    []error{fmt.Errorf("kind is required")},
+			}}},
+			wantMessage: "/v1, Kind= /: kind is required",
+		},
+		{
+			name: "messages are bounded per object and phase-wide errors stay visible",
+			failure: validation.PhaseValidationError{PhaseName: "resources", PhaseError: fmt.Errorf("phase error"), Objects: []validation.ObjectValidationError{
+				{ObjectRef: boxcuttertypes.ToObjectRef(testConfigMap("cm-a")), Errors: manyErrors},
+				{ObjectRef: boxcuttertypes.ToObjectRef(testConfigMap("cm-b")), Errors: []error{fmt.Errorf("another error")}},
+			}},
+			wantDetails: []ocv1.ObjectStatus{
+				{Object: ocv1.ObjectReference{APIVersion: "v1", Kind: "ConfigMap", Namespace: "ns", Name: "cm-a"}, ValidationErrors: boundedErrors},
+				{Object: ocv1.ObjectReference{APIVersion: "v1", Kind: "ConfigMap", Namespace: "ns", Name: "cm-b"}, ValidationErrors: []string{"another error"}},
+			},
+			wantMessage: "phase error Preflight validation failed for 2 objects.",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			details, message := phaseValidationDetails(&tc.failure)
+			assert.Equal(t, tc.wantDetails, details)
+			assert.Equal(t, tc.wantMessage, message)
+		})
+	}
+}
+
 func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 	now := metav1.Now()
 
@@ -50,7 +98,7 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 			name    string
 			objects int
 		}{"p1", 1})
-		ve := &validation.PhaseValidationError{}
+		ve := &validation.PhaseValidationError{PhaseName: "p1", PhaseError: fmt.Errorf("phase configuration invalid")}
 		result := &fakeRevisionResult{
 			phases: []machinery.PhaseResult{
 				&fakePhaseResult{name: "p1", complete: true, validationError: ve},
@@ -58,6 +106,8 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 		}
 		UpdateObservedPhasesForReconcile(&cos, result, now)
 		assert.Equal(t, ocv1.PhaseStatusInvalidSpecification, cos.Status.ObservedPhases[0].Status)
+		assert.Equal(t, "phase configuration invalid", cos.Status.ObservedPhases[0].Message)
+		assert.Empty(t, cos.Status.ObservedPhases[0].ObjectDetails)
 		assert.Equal(t, int64(1), *cos.Status.ObjectCounts.Total)
 	})
 
@@ -114,7 +164,13 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 			},
 		}
 		UpdateObservedPhasesForReconcile(&cos, result, now)
-		assert.Equal(t, ocv1.PhaseStatusPreconditionsNotMet, cos.Status.ObservedPhases[0].Status)
+		phase := cos.Status.ObservedPhases[0]
+		assert.Equal(t, ocv1.PhaseStatusPreconditionsNotMet, phase.Status)
+		assert.Equal(t, "Preflight validation failed for 1 object.", phase.Message)
+		assert.Equal(t, []ocv1.ObjectStatus{{
+			Object:           ocv1.ObjectReference{APIVersion: "v1", Kind: "ConfigMap", Name: "my-cm"},
+			ValidationErrors: []string{`namespaces "missing" not found`},
+		}}, phase.ObjectDetails)
 	})
 
 	t.Run("permanent dry-run response (Invalid) reports InvalidSpecification not PreconditionsNotMet", func(t *testing.T) {
@@ -156,7 +212,9 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 				objects int
 			}{"p2", 1},
 		)
-		ve := &validation.PhaseValidationError{}
+		ve := &validation.PhaseValidationError{PhaseName: "p2", Objects: []validation.ObjectValidationError{
+			{ObjectRef: boxcuttertypes.ToObjectRef(obj), Errors: []error{fmt.Errorf("missing dependency")}},
+		}}
 		result := &fakeRevisionResult{
 			phases: []machinery.PhaseResult{
 				// p1 is incomplete — this sets precedingPhasesComplete = false
@@ -169,6 +227,7 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 		}
 		UpdateObservedPhasesForReconcile(&cos, result, now)
 		assert.Equal(t, ocv1.PhaseStatusPending, cos.Status.ObservedPhases[1].Status)
+		assert.Empty(t, cos.Status.ObservedPhases[1].ObjectDetails)
 		assert.Equal(t, int64(2), *cos.Status.ObjectCounts.Total)
 	})
 

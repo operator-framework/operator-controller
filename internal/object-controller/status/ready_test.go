@@ -33,9 +33,31 @@ func TestDeriveReadyCondition(t *testing.T) {
 			want: ReadyOutcome{Reason: ocv1.ClusterObjectSetReasonPreconditionsNotMet, Message: "A preflight check rejected phase \"b\": rbac.", Retry: true},
 		},
 		{
+			name: "recoverable object validation failure includes actionable detail",
+			phases: []ocv1.ObservedPhase{{
+				Name: "resources", Status: ocv1.PhaseStatusPreconditionsNotMet, Message: "Preflight validation failed for 1 object.",
+				ObjectDetails: []ocv1.ObjectStatus{{
+					Object:           ocv1.ObjectReference{APIVersion: "v1", Kind: "ConfigMap", Namespace: "cos-preconditions-demo-missing", Name: "demo-config"},
+					ValidationErrors: []string{`namespaces "cos-preconditions-demo-missing" not found`},
+				}},
+			}},
+			want: ReadyOutcome{Reason: ocv1.ClusterObjectSetReasonPreconditionsNotMet, Message: `A preflight check rejected phase "resources": ConfigMap cos-preconditions-demo-missing/demo-config: namespaces "cos-preconditions-demo-missing" not found.`, Retry: true},
+		},
+		{
 			name:   "permanent phase validation failure reports InvalidSpecification",
 			phases: []ocv1.ObservedPhase{{Name: "a", Status: ocv1.PhaseStatusInvalidSpecification, Message: "bad"}},
 			want:   ReadyOutcome{Reason: ocv1.ClusterObjectSetReasonInvalidSpecification, Message: "A preflight check rejected phase \"a\": bad.", Retry: true},
+		},
+		{
+			name: "cluster-scoped validation failure names the object without a namespace separator",
+			phases: []ocv1.ObservedPhase{{
+				Name: "ns", Status: ocv1.PhaseStatusInvalidSpecification,
+				ObjectDetails: []ocv1.ObjectStatus{{
+					Object:           ocv1.ObjectReference{APIVersion: "v1", Kind: "Namespace", Name: "demo"},
+					ValidationErrors: []string{"invalid label"},
+				}},
+			}},
+			want: ReadyOutcome{Reason: ocv1.ClusterObjectSetReasonInvalidSpecification, Message: `A preflight check rejected phase "ns": Namespace demo: invalid label.`, Retry: true},
 		},
 		{
 			name: "collision in a later phase reports ObjectCollision naming that phase",

@@ -35,11 +35,15 @@ Feature: ClusterObjectSet preflight dry-run validation
                 k: v
         revision: 1
       """
-    Then ClusterObjectSet "${COS_NAME}" reports Ready as False with Reason PreconditionsNotMet and Message includes:
+    Then ClusterObjectSet "${COS_NAME}" reports Ready as False with Reason PreconditionsNotMet and Message:
     """
-      check rejected phase "resources": phase "resources": /v1, Kind=ConfigMap ${COS_NAME}-absent/cm-x: namespaces "${COS_NAME}-absent" not found.
+      A preflight check rejected phase "resources": ConfigMap ${COS_NAME}-absent/cm-x: namespaces "${COS_NAME}-absent" not found.
     """
     And ClusterObjectSet "${COS_NAME}" reports phase "resources" with status PreconditionsNotMet
+    And ClusterObjectSet "${COS_NAME}" reports phase "resources" object v1 ConfigMap ${COS_NAME}-absent/cm-x with validation error:
+    """
+      namespaces "${COS_NAME}-absent" not found
+    """
 
   Scenario: ClusterObjectSet reports InvalidSpecification when an object has an invalid spec
     Given namespace "${TEST_NAMESPACE}" is available
@@ -67,11 +71,15 @@ Feature: ClusterObjectSet preflight dry-run validation
                 containers: []
         revision: 1
       """
-    Then ClusterObjectSet "${COS_NAME}" reports Ready as False with Reason InvalidSpecification and Message includes:
+    Then ClusterObjectSet "${COS_NAME}" reports Ready as False with Reason InvalidSpecification and Message:
     """
-      check rejected phase "resources": phase "resources": /v1, Kind=Pod ${TEST_NAMESPACE}/bad-pod: Pod "bad-pod" is invalid: spec.containers: Required value.
+      A preflight check rejected phase "resources": Pod ${TEST_NAMESPACE}/bad-pod: Pod "bad-pod" is invalid: spec.containers: Required value.
     """
     And ClusterObjectSet "${COS_NAME}" reports phase "resources" with status InvalidSpecification
+    And ClusterObjectSet "${COS_NAME}" reports phase "resources" object v1 Pod ${TEST_NAMESPACE}/bad-pod with validation error:
+    """
+      Pod "bad-pod" is invalid: spec.containers: Required value
+    """
 
   Scenario: ClusterObjectSet recovers once a missing target namespace is created
     When ClusterObjectSet is applied
@@ -98,9 +106,13 @@ Feature: ClusterObjectSet preflight dry-run validation
                 k: v
         revision: 1
       """
-    Then ClusterObjectSet "${COS_NAME}" reports Ready as False with Reason PreconditionsNotMet and Message includes:
+    Then ClusterObjectSet "${COS_NAME}" reports Ready as False with Reason PreconditionsNotMet and Message:
     """
-      check rejected phase "resources": phase "resources": /v1, Kind=ConfigMap ${COS_NAME}-recover/cm-x: namespaces "${COS_NAME}-recover" not found.
+      A preflight check rejected phase "resources": ConfigMap ${COS_NAME}-recover/cm-x: namespaces "${COS_NAME}-recover" not found.
+    """
+    And ClusterObjectSet "${COS_NAME}" reports phase "resources" object v1 ConfigMap ${COS_NAME}-recover/cm-x with validation error:
+    """
+      namespaces "${COS_NAME}-recover" not found
     """
     When resource is applied
       """
@@ -111,3 +123,5 @@ Feature: ClusterObjectSet preflight dry-run validation
       """
     And ClusterObjectSet "${COS_NAME}" reconciliation is triggered
     Then ClusterObjectSet "${COS_NAME}" reports Ready as True with Reason AllObjectsReady
+    And ClusterObjectSet "${COS_NAME}" reports phase "resources" with status Ready
+    And ClusterObjectSet "${COS_NAME}" reports phase "resources" without object validation errors
