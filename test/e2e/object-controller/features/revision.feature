@@ -339,6 +339,154 @@ Feature: Install ClusterObjectSet
     And resource "configmap/test-configmap-3" is installed
     And ClusterObjectSet "${COS_NAME}" reports Ready as True with Reason AllObjectsReady
 
+  Scenario: Phases do not progress when a CEL progressionProbe does not pass
+    Given namespace "${TEST_NAMESPACE}" is available
+    When ClusterObjectSet is applied
+      """
+      apiVersion: olm.operatorframework.io/v1
+      kind: ClusterObjectSet
+      metadata:
+        name: ${COS_NAME}
+      spec:
+        group: ${NAME}
+        lifecycleState: Active
+        collisionProtection: Prevent
+        progressionProbes:
+        - selector:
+            type: Label
+            label:
+              matchLabels:
+                test-label: cel
+          assertions:
+          - type: CEL
+            cel:
+              rule: has(self.data.ready) && self.data.ready == "true"
+              message: ConfigMap is not ready
+        phases:
+        - name: cm-1
+          objects:
+          - type: InlineManifest
+            inlineManifest:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: test-configmap-1
+                namespace: ${TEST_NAMESPACE}
+                labels:
+                  test-label: cel
+              data:
+                ready: "false"
+        - name: cm-2
+          objects:
+          - type: InlineManifest
+            inlineManifest:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: test-configmap-2
+                namespace: ${TEST_NAMESPACE}
+        revision: 1
+      """
+    Then resource "configmap/test-configmap-1" is installed
+    And ClusterObjectSet "${COS_NAME}" reports Ready as False with Reason ObjectsNotReady and Message:
+    """
+      1 object(s) are not yet ready.
+    """
+    And resource "configmap/test-configmap-2" is not installed
+
+  Scenario: Phases progress when a CEL progressionProbe passes
+    Given namespace "${TEST_NAMESPACE}" is available
+    When ClusterObjectSet is applied
+      """
+      apiVersion: olm.operatorframework.io/v1
+      kind: ClusterObjectSet
+      metadata:
+        name: ${COS_NAME}
+      spec:
+        group: ${NAME}
+        lifecycleState: Active
+        collisionProtection: Prevent
+        progressionProbes:
+        - selector:
+            type: Label
+            label:
+              matchLabels:
+                test-label: cel
+          assertions:
+          - type: CEL
+            cel:
+              rule: has(self.data.ready) && self.data.ready == "true"
+              message: ConfigMap is not ready
+        phases:
+        - name: cm-1
+          objects:
+          - type: InlineManifest
+            inlineManifest:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: test-configmap-1
+                namespace: ${TEST_NAMESPACE}
+                labels:
+                  test-label: cel
+              data:
+                ready: "true"
+        - name: cm-2
+          objects:
+          - type: InlineManifest
+            inlineManifest:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: test-configmap-2
+                namespace: ${TEST_NAMESPACE}
+        revision: 1
+      """
+    Then resource "configmap/test-configmap-1" is installed
+    And resource "configmap/test-configmap-2" is installed
+    And ClusterObjectSet "${COS_NAME}" reports Ready as True with Reason AllObjectsReady
+
+  Scenario: ClusterObjectSet reports InvalidSpecification when a CEL progressionProbe rule does not compile
+    Given namespace "${TEST_NAMESPACE}" is available
+    When ClusterObjectSet is applied
+      """
+      apiVersion: olm.operatorframework.io/v1
+      kind: ClusterObjectSet
+      metadata:
+        name: ${COS_NAME}
+      spec:
+        group: ${NAME}
+        lifecycleState: Active
+        collisionProtection: Prevent
+        progressionProbes:
+        - selector:
+            type: GroupKind
+            groupKind:
+              group: ""
+              kind: ConfigMap
+          assertions:
+          - type: CEL
+            cel:
+              rule: self.data.ready ==
+              message: ConfigMap is not ready
+        phases:
+        - name: cm-1
+          objects:
+          - type: InlineManifest
+            inlineManifest:
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: test-configmap-1
+                namespace: ${TEST_NAMESPACE}
+        revision: 1
+      """
+    Then ClusterObjectSet "${COS_NAME}" reports Ready as False with Reason InvalidSpecification and Message includes:
+    """
+      The object set spec is invalid: a progression probe has an invalid CEL rule "self.data.ready =="
+    """
+    And resource "configmap/test-configmap-1" is not installed
+
   @COSObjectLifecycle
   Scenario: User can install a ClusterObjectSet with objects stored in Secrets
     Given namespace "${TEST_NAMESPACE}" is available

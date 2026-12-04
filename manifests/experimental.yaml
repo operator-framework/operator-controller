@@ -1669,6 +1669,48 @@ spec:
                                   defines the probe type and definition used as an
                                   assertion.
                                 properties:
+                                  cel:
+                                    description: |-
+                                      cel contains a boolean CEL rule evaluated against the object's live state.
+                                      A False result reports the configured message; an evaluation error produces
+                                      Unknown and reports the error instead. Compilation and boolean result-type
+                                      checking occur before evaluation, not during CR admission.
+                                      Required when type is "CEL", and forbidden otherwise.
+                                    properties:
+                                      message:
+                                        description: |-
+                                          message is the human-readable explanation reported only when rule evaluates
+                                          to False. Evaluation errors produce Unknown and report the error instead.
+                                          Consumers must not parse this message.
+                                        example: Object must be named Hans
+                                        maxLength: 1024
+                                        minLength: 1
+                                        type: string
+                                      rule:
+                                        description: |-
+                                          rule is the CEL expression to evaluate. The dynamically typed variable self
+                                          refers to the live Kubernetes resource selected by the enclosing progression
+                                          probe, including its status.
+
+                                          The controller compiles and type-checks rule before evaluation. Its inferred
+                                          result type must be boolean; compilation failures and non-boolean result types
+                                          are invalid configuration. CR admission validates only the configuration's
+                                          structure and string bounds, not CEL syntax or types.
+
+                                          True passes the probe. False fails it and reports message. An evaluation
+                                          error, such as an unguarded missing-field access, produces Unknown and reports
+                                          the error instead of message.
+
+                                          See https://kubernetes.io/docs/reference/using-api/cel and
+                                          https://github.com/google/cel-go.
+                                        example: self.metadata.name == "Hans"
+                                        maxLength: 1024
+                                        minLength: 1
+                                        type: string
+                                    required:
+                                    - message
+                                    - rule
+                                    type: object
                                   conditionEqual:
                                     description: conditionEqual contains the expected
                                       condition type and status.
@@ -1757,15 +1799,17 @@ spec:
                                     description: |-
                                       type is a required field which specifies the type of probe to use.
 
-                                      The allowed probe types are "ConditionEqual", "FieldsEqual", and "FieldValue".
+                                      The allowed probe types are "ConditionEqual", "FieldsEqual", "FieldValue", and "CEL".
 
                                       When set to "ConditionEqual", the probe checks objects that have reached a condition of specified type and status.
                                       When set to "FieldsEqual", the probe checks that the values found at two provided field paths are matching.
                                       When set to "FieldValue", the probe checks that the value found at the provided field path matches what was specified.
+                                      When set to "CEL", the probe evaluates a boolean CEL rule against the object.
                                     enum:
                                     - ConditionEqual
                                     - FieldsEqual
                                     - FieldValue
+                                    - CEL
                                     type: string
                                 required:
                                 - type
@@ -1783,6 +1827,9 @@ spec:
                                     and forbidden otherwise
                                   rule: 'self.type == ''FieldValue'' ?has(self.fieldValue)
                                     : !has(self.fieldValue)'
+                                - message: cel is required when type is CEL, and forbidden
+                                    otherwise
+                                  rule: 'self.type == ''CEL'' ?has(self.cel) : !has(self.cel)'
                               maxItems: 20
                               minItems: 1
                               type: array
@@ -2415,6 +2462,48 @@ spec:
                         description: Assertion is a discriminated union which defines
                           the probe type and definition used as an assertion.
                         properties:
+                          cel:
+                            description: |-
+                              cel contains a boolean CEL rule evaluated against the object's live state.
+                              A False result reports the configured message; an evaluation error produces
+                              Unknown and reports the error instead. Compilation and boolean result-type
+                              checking occur before evaluation, not during CR admission.
+                              Required when type is "CEL", and forbidden otherwise.
+                            properties:
+                              message:
+                                description: |-
+                                  message is the human-readable explanation reported only when rule evaluates
+                                  to False. Evaluation errors produce Unknown and report the error instead.
+                                  Consumers must not parse this message.
+                                example: Object must be named Hans
+                                maxLength: 1024
+                                minLength: 1
+                                type: string
+                              rule:
+                                description: |-
+                                  rule is the CEL expression to evaluate. The dynamically typed variable self
+                                  refers to the live Kubernetes resource selected by the enclosing progression
+                                  probe, including its status.
+
+                                  The controller compiles and type-checks rule before evaluation. Its inferred
+                                  result type must be boolean; compilation failures and non-boolean result types
+                                  are invalid configuration. CR admission validates only the configuration's
+                                  structure and string bounds, not CEL syntax or types.
+
+                                  True passes the probe. False fails it and reports message. An evaluation
+                                  error, such as an unguarded missing-field access, produces Unknown and reports
+                                  the error instead of message.
+
+                                  See https://kubernetes.io/docs/reference/using-api/cel and
+                                  https://github.com/google/cel-go.
+                                example: self.metadata.name == "Hans"
+                                maxLength: 1024
+                                minLength: 1
+                                type: string
+                            required:
+                            - message
+                            - rule
+                            type: object
                           conditionEqual:
                             description: conditionEqual contains the expected condition
                               type and status.
@@ -2500,15 +2589,17 @@ spec:
                             description: |-
                               type is a required field which specifies the type of probe to use.
 
-                              The allowed probe types are "ConditionEqual", "FieldsEqual", and "FieldValue".
+                              The allowed probe types are "ConditionEqual", "FieldsEqual", "FieldValue", and "CEL".
 
                               When set to "ConditionEqual", the probe checks objects that have reached a condition of specified type and status.
                               When set to "FieldsEqual", the probe checks that the values found at two provided field paths are matching.
                               When set to "FieldValue", the probe checks that the value found at the provided field path matches what was specified.
+                              When set to "CEL", the probe evaluates a boolean CEL rule against the object.
                             enum:
                             - ConditionEqual
                             - FieldsEqual
                             - FieldValue
+                            - CEL
                             type: string
                         required:
                         - type
@@ -2526,6 +2617,9 @@ spec:
                             and forbidden otherwise
                           rule: 'self.type == ''FieldValue'' ?has(self.fieldValue)
                             : !has(self.fieldValue)'
+                        - message: cel is required when type is CEL, and forbidden
+                            otherwise
+                          rule: 'self.type == ''CEL'' ?has(self.cel) : !has(self.cel)'
                       maxItems: 20
                       minItems: 1
                       type: array

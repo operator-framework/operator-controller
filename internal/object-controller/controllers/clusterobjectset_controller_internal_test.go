@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -17,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
+	"pkg.package-operator.run/boxcutter/probing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -526,4 +528,81 @@ func TestVerifyReferencedSecretsImmutable(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, int32(1), secretGetCount.Load(), "secret should be fetched only once despite multiple references")
 	})
+}
+
+func Test_buildProgressionProbes_CEL(t *testing.T) {
+	configMap := func(data map[string]any) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "v1",
+			"kind":       "ConfigMap",
+			"metadata":   map[string]any{"name": "test-cm", "namespace": "test-ns"},
+			"data":       data,
+		}}
+	}
+	celProbe := func(rule, message string) []ocv1.ProgressionProbe {
+		return []ocv1.ProgressionProbe{{
+			Selector: ocv1.ObjectSelector{Type: ocv1.SelectorTypeGroupKind, GroupKind: metav1.GroupKind{Kind: "ConfigMap"}},
+			Assertions: []ocv1.Assertion{{
+				Type: ocv1.ProbeTypeCEL,
+				CEL:  ocv1.ProbeCELSpec{Rule: rule, Message: message},
+			}},
+		}}
+	}
+
+	for _, tc := range []struct {
+		name  string
+		probe []ocv1.ProgressionProbe
+		obj   *unstructured.Unstructured
+		// wantConfigErr expects buildProgressionProbes to reject the probe as invalid configuration.
+		wantConfigErr string
+		wantStatus    probing.Status
+		wantMessages  []string
+	}{
+		{
+			name:       "rule evaluating to true passes",
+			probe:      celProbe(`self.data.ready == "true"`, "ConfigMap must be ready"),
+			obj:        configMap(map[string]any{"ready": "true"}),
+			wantStatus: probing.StatusTrue,
+		},
+		{
+			name:         "rule evaluating to false fails with the configured message",
+			probe:        celProbe(`self.data.ready == "true"`, "ConfigMap must be ready"),
+			obj:          configMap(map[string]any{"ready": "false"}),
+			wantStatus:   probing.StatusFalse,
+			wantMessages: []string{"ConfigMap must be ready"},
+		},
+		{
+			name:       "evaluation error is unknown",
+			probe:      celProbe(`self.data.missing == "true"`, "ConfigMap must be ready"),
+			obj:        configMap(map[string]any{"ready": "true"}),
+			wantStatus: probing.StatusUnknown,
+		},
+		{
+			name:          "rule that does not compile is invalid configuration",
+			probe:         celProbe(`self.data.ready ==`, "ConfigMap must be ready"),
+			wantConfigErr: "invalid CEL rule",
+		},
+		{
+			name:          "rule that does not evaluate to a boolean is invalid configuration",
+			probe:         celProbe(`size(self.data)`, "ConfigMap must be ready"),
+			wantConfigErr: "invalid CEL rule",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			probes, err := buildProgressionProbes(tc.probe)
+			if tc.wantConfigErr != "" {
+				_, ok := errors.AsType[*configValidationError](err)
+				require.True(t, ok, "expected a *configValidationError, got %v", err)
+				require.ErrorContains(t, err, tc.wantConfigErr)
+				return
+			}
+			require.NoError(t, err)
+
+			result := probes.Probe(tc.obj)
+			require.Equal(t, tc.wantStatus, result.Status, "messages: %v", result.Messages)
+			if tc.wantMessages != nil {
+				require.Equal(t, tc.wantMessages, result.Messages)
+			}
+		})
+	}
 }
