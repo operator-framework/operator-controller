@@ -50,10 +50,9 @@ const (
 
 	// validationRetryInterval is how often the reconciler re-checks a revision that is
 	// Ready=False/PreconditionsNotMet. These failures stem from inputs that are not watched
-	// — a mutable or changed referenced Secret, an invalid referenced manifest, or a
-	// preflight dry-run rejected until RBAC or a dependency CRD propagates — and the ref
-	// spec is immutable, so a periodic retry lets the revision recover (once the Secret is
-	// replaced or the cluster state catches up) without a controller restart.
+	// — for example, referenced content that cannot be loaded, a required API that
+	// cannot yet be watched, or a preflight dry-run that fails until RBAC propagates.
+	// Periodic retries let the same revision recover when the cluster state changes.
 	validationRetryInterval = 10 * time.Second
 )
 
@@ -233,7 +232,12 @@ func (c *ClusterObjectSetReconciler) reconcile(ctx context.Context, cos *ocv1.Cl
 	}
 
 	if err := c.establishWatch(ctx, cos, revision); err != nil {
-		return ctrl.Result{}, fmt.Errorf("establish watch: %v", err)
+		if isMissingWatchAPI(err) {
+			markAsNotReady(cos, ocv1.ClusterObjectSetReasonPreconditionsNotMet,
+				fmt.Sprintf("Waiting for a required API before evaluating this revision: %v. Install or enable the API.", err))
+			return ctrl.Result{RequeueAfter: validationRetryInterval}, nil
+		}
+		return ctrl.Result{}, fmt.Errorf("establish watch: %w", err)
 	}
 
 	rres, err := revisionEngine.Reconcile(ctx, revision, opts...)
@@ -452,6 +456,26 @@ func (c *ClusterObjectSetReconciler) establishWatch(ctx context.Context, cos *oc
 	}
 
 	return c.TrackingCache.Watch(ctx, cos, gvks)
+}
+
+// isMissingWatchAPI reports whether all causes are REST mapping no-match
+// errors. In particular, a discovery aggregate can include both missing APIs
+// and outages, so matching only one of its causes would be misleading.
+func isMissingWatchAPI(err error) bool {
+	aggregate, ok := errors.AsType[interface {
+		error
+		Unwrap() []error
+	}](err)
+	if ok {
+		causes := aggregate.Unwrap()
+		for _, cause := range causes {
+			if !isMissingWatchAPI(cause) {
+				return false
+			}
+		}
+		return len(causes) > 0
+	}
+	return meta.IsNoMatchError(err)
 }
 
 func (c *ClusterObjectSetReconciler) ensureFinalizer(

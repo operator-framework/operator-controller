@@ -10,12 +10,14 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/utils/clock"
 	clocktesting "k8s.io/utils/clock/testing"
 	"pkg.package-operator.run/boxcutter"
@@ -24,6 +26,7 @@ import (
 	"pkg.package-operator.run/boxcutter/validation"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -887,6 +890,122 @@ func Test_ClusterObjectSetReconciler_Reconcile_ValidationError_Retries(t *testin
 			require.NotNil(t, cond)
 			require.Equal(t, metav1.ConditionFalse, cond.Status)
 			require.Equal(t, ocv1.ClusterObjectSetReasonPreconditionsNotMet, cond.Reason)
+		})
+	}
+}
+
+func TestClusterObjectSetWatchSetup(t *testing.T) {
+	gvk := schema.GroupVersionKind{Group: "preflight.demo.example.com", Version: "v1", Kind: "DemoWidget"}
+	noKind := &meta.NoKindMatchError{GroupKind: gvk.GroupKind(), SearchedVersions: []string{gvk.Version}}
+	noResource := &meta.NoResourceMatchError{PartialResource: gvk.GroupVersion().WithResource("demowidgets")}
+	for _, tc := range []struct {
+		name         string
+		watchErr     error
+		wantCause    error
+		wantMissing  bool
+		testRecovery bool
+	}{
+		{
+			name:         "missing kind reports unmet preconditions and recovers on retry",
+			watchErr:     noKind,
+			wantMissing:  true,
+			testRecovery: true,
+		},
+		{
+			name:        "wrapped missing resource reports unmet preconditions",
+			watchErr:    fmt.Errorf("build informer: %w", noResource),
+			wantMissing: true,
+		},
+		{
+			name: "discovery failures are all missing APIs",
+			watchErr: fmt.Errorf("discover APIs: %w", &apiutil.ErrResourceDiscoveryFailed{
+				gvk.GroupVersion():                          noResource,
+				{Group: "other.example.com", Version: "v1"}: apierrors.NewNotFound(schema.GroupResource{Resource: "apis"}, "other.example.com/v1"),
+			}),
+			wantMissing: true,
+		},
+		{
+			name: "mixed discovery failures are not classified as missing APIs",
+			watchErr: fmt.Errorf("discover APIs: %w", &apiutil.ErrResourceDiscoveryFailed{
+				gvk.GroupVersion():                          noResource,
+				{Group: "other.example.com", Version: "v1"}: context.DeadlineExceeded,
+			}),
+			wantCause: context.DeadlineExceeded,
+		},
+		{
+			name:     "cancellation still returns a reconcile error",
+			watchErr: context.Canceled,
+		},
+		{
+			name:     "unclassified watch failure retains the original error",
+			watchErr: errors.New("informer unavailable"),
+		},
+		{
+			name:     "raw HTTP not found does not confirm a missing API",
+			watchErr: apierrors.NewNotFound(schema.GroupResource{Resource: "apis"}, "other.example.com/v1"),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			scheme := newScheme(t)
+			ext := newTestClusterExtension()
+			cos := newTestClusterObjectSet(t, "test-ext-1", ext, scheme)
+			manifest := &cos.Spec.Phases[0].Objects[0].InlineManifest
+			manifest.SetGroupVersionKind(gvk)
+			manifest.SetName("demo-widget")
+			c := testutil.WithIndexes(t, fake.NewClientBuilder().WithScheme(scheme), controllers.SetupIndexes).
+				WithStatusSubresource(cos).WithObjects(ext, cos).Build()
+			key := client.ObjectKeyFromObject(cos)
+			ctrlMock := gomock.NewController(t)
+			cache := controllers.NewMockTrackingCache(ctrlMock)
+			firstWatch := cache.EXPECT().Watch(gomock.Any(), gomock.Any(), sets.New(gvk)).Return(tc.watchErr)
+			engine := newNoopMockRevisionEngine(ctrlMock)
+			if tc.testRecovery {
+				secondWatch := cache.EXPECT().Watch(gomock.Any(), gomock.Any(), sets.New(gvk)).After(firstWatch).Return(nil)
+				engine.EXPECT().Reconcile(gomock.Any(), gomock.Any(), gomock.Any()).After(secondWatch).
+					Return(newMockRevisionResult(ctrlMock, revisionResultConfig{isComplete: true, phases: []machinery.PhaseResult{
+						newMockPhaseResult(ctrlMock, phaseResultConfig{name: "everything", isComplete: true}),
+					}}), nil)
+			}
+			r := &controllers.ClusterObjectSetReconciler{
+				Client: c, TrackingCache: cache,
+				RevisionEngineFactory: newMockRevisionEngineFactoryWithEngine(ctrlMock, engine, nil),
+			}
+			req := ctrl.Request{NamespacedName: key}
+			res, err := r.Reconcile(ctx, req)
+			updated := &ocv1.ClusterObjectSet{}
+			require.NoError(t, c.Get(ctx, key, updated))
+			cond := meta.FindStatusCondition(updated.Status.Conditions, ocv1.ClusterObjectSetTypeReady)
+			require.NotNil(t, cond)
+			require.Len(t, updated.Status.ObservedPhases, 1)
+			require.Equal(t, ocv1.PhaseStatusUnknown, updated.Status.ObservedPhases[0].Status)
+			if tc.wantMissing {
+				require.NoError(t, err)
+				require.Equal(t, 10*time.Second, res.RequeueAfter)
+				require.Equal(t, metav1.ConditionFalse, cond.Status)
+				require.Equal(t, ocv1.ClusterObjectSetReasonPreconditionsNotMet, cond.Reason)
+				require.Contains(t, cond.Message, "Waiting for a required API before evaluating this revision:")
+				require.Contains(t, cond.Message, gvk.Group)
+			} else {
+				cause := tc.wantCause
+				if cause == nil {
+					cause = tc.watchErr
+				}
+				require.ErrorIs(t, err, cause)
+				require.Zero(t, res)
+				require.Equal(t, metav1.ConditionUnknown, cond.Status)
+				require.Equal(t, ocv1.ClusterObjectSetReasonPending, cond.Reason)
+			}
+			if tc.testRecovery {
+				_, err := r.Reconcile(ctx, req)
+				require.NoError(t, err)
+				require.NoError(t, c.Get(ctx, key, updated))
+				require.Equal(t, cos.UID, updated.UID)
+				cond := meta.FindStatusCondition(updated.Status.Conditions, ocv1.ClusterObjectSetTypeReady)
+				require.NotNil(t, cond)
+				require.Equal(t, metav1.ConditionTrue, cond.Status)
+				require.Equal(t, ocv1.ClusterObjectSetReasonAllObjectsReady, cond.Reason)
+			}
 		})
 	}
 }
