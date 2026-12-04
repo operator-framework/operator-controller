@@ -37,6 +37,9 @@ func RegisterSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" reconciliation is triggered$`, TriggerClusterObjectSetReconciliation)
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" keeps later phase resources absent for "([^"]+)":$`, ClusterObjectSetKeepsLaterPhaseResourcesAbsent)
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" has observed phase "([^"]+)" with a non-empty digest$`, ClusterObjectSetHasObservedPhase)
+	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" reports phase "([^"]+)" with status ([[:alnum:]]+)$`, ClusterObjectSetReportsPhaseStatus)
+	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" reports phase "([^"]+)" object ([[:alnum:]]+)/(\S+) with ownership ([[:alnum:]]+)$`, ClusterObjectSetReportsPhaseObjectOwnership)
+	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" reports phase "([^"]+)" object ([[:alnum:]]+)/(\S+) with a (False|Unknown) probe$`, ClusterObjectSetReportsPhaseObjectProbe)
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" is archived$`, ClusterObjectSetIsArchived)
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" is eventually deleted$`, ClusterObjectSetIsEventuallyDeleted)
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" reports aggregate object counts: total=(\d+), present=(\d+), synced=(\d+), ready=(\d+)$`, ClusterObjectSetHasAggregateObjectCounts)
@@ -256,6 +259,77 @@ func ClusterObjectSetHasObservedPhase(ctx context.Context, cosName, phaseName st
 		for _, phase := range cos.Status.ObservedPhases {
 			if phase.Name == phaseName {
 				return phase.Digest != ""
+			}
+		}
+		return false
+	})
+	return nil
+}
+
+// observedPhaseMatches polls the named ClusterObjectSet until the observed phase
+// with the given name satisfies match. Polls with timeout.
+func observedPhaseMatches(ctx context.Context, cosName, phaseName string, match func(ocv1.ObservedPhase) bool) {
+	sc := shared.Scenario(ctx)
+	cosName = shared.SubstituteScenarioVars(cosName, sc)
+	shared.WaitFor(ctx, func() bool {
+		out, err := shared.K8sClient(ctx, "get", "clusterobjectset", cosName, "-o", "json")
+		if err != nil {
+			return false
+		}
+		var cos ocv1.ClusterObjectSet
+		if err := json.Unmarshal([]byte(out), &cos); err != nil {
+			return false
+		}
+		for _, phase := range cos.Status.ObservedPhases {
+			if phase.Name == phaseName {
+				return match(phase)
+			}
+		}
+		return false
+	})
+}
+
+// ClusterObjectSetReportsPhaseStatus waits for the named phase of the ClusterObjectSet
+// to report the given status. Polls with timeout.
+func ClusterObjectSetReportsPhaseStatus(ctx context.Context, cosName, phaseName, phaseStatus string) error {
+	observedPhaseMatches(ctx, cosName, phaseName, func(phase ocv1.ObservedPhase) bool {
+		return phase.Status == ocv1.PhaseStatus(phaseStatus)
+	})
+	return nil
+}
+
+// phaseObjectMatches polls the named phase of the ClusterObjectSet until its
+// objectDetails entry for the object with the given kind and name satisfies match.
+func phaseObjectMatches(ctx context.Context, cosName, phaseName, kind, objName string, match func(ocv1.ObjectStatus) bool) {
+	objName = shared.SubstituteScenarioVars(objName, shared.Scenario(ctx))
+	observedPhaseMatches(ctx, cosName, phaseName, func(phase ocv1.ObservedPhase) bool {
+		for _, obj := range phase.ObjectDetails {
+			if obj.Object.Kind == kind && obj.Object.Name == objName {
+				return match(obj)
+			}
+		}
+		return false
+	})
+}
+
+// ClusterObjectSetReportsPhaseObjectOwnership waits for the named phase of the
+// ClusterObjectSet to report the object with the given kind and name with the
+// given ownership. Polls with timeout.
+func ClusterObjectSetReportsPhaseObjectOwnership(ctx context.Context, cosName, phaseName, kind, objName, ownership string) error {
+	phaseObjectMatches(ctx, cosName, phaseName, kind, objName, func(obj ocv1.ObjectStatus) bool {
+		return obj.Ownership == ocv1.ObjectOwnership(ownership)
+	})
+	return nil
+}
+
+// ClusterObjectSetReportsPhaseObjectProbe waits for the named phase of the
+// ClusterObjectSet to report the object with the given kind and name with a probe
+// result of the given status. Polls with timeout.
+func ClusterObjectSetReportsPhaseObjectProbe(ctx context.Context, cosName, phaseName, kind, objName, probeStatus string) error {
+	phaseObjectMatches(ctx, cosName, phaseName, kind, objName, func(obj ocv1.ObjectStatus) bool {
+		for _, probe := range obj.ProbeResults {
+			if probe.Status == ocv1.ObjectProbeResultStatus(probeStatus) {
+				return true
 			}
 		}
 		return false

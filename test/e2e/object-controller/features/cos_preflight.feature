@@ -2,10 +2,10 @@
 Feature: ClusterObjectSet preflight dry-run validation
 
   As an OLM user applying a ClusterObjectSet directly, I want the revision to be
-  rejected with an actionable PreconditionsNotMet condition when one of its
-  objects would be rejected by the API server, and to recover automatically once
-  the underlying problem is resolved, so that transient or fixable issues do not
-  require re-creating the revision.
+  rejected with an actionable condition when one of its objects would be rejected
+  by the API server: PreconditionsNotMet when the problem can resolve without a
+  spec change (and the revision recovers automatically once it does), and
+  InvalidSpecification when the object itself is invalid.
 
   Background:
     Given object-controller is available
@@ -39,8 +39,9 @@ Feature: ClusterObjectSet preflight dry-run validation
     """
       check rejected phase "resources": phase "resources": /v1, Kind=ConfigMap ${COS_NAME}-absent/cm-x: namespaces "${COS_NAME}-absent" not found.
     """
+    And ClusterObjectSet "${COS_NAME}" reports phase "resources" with status PreconditionsNotMet
 
-  Scenario: ClusterObjectSet reports PreconditionsNotMet when an object has an invalid spec
+  Scenario: ClusterObjectSet reports InvalidSpecification when an object has an invalid spec
     Given namespace "${TEST_NAMESPACE}" is available
     When ClusterObjectSet is applied
       """
@@ -66,10 +67,11 @@ Feature: ClusterObjectSet preflight dry-run validation
                 containers: []
         revision: 1
       """
-    Then ClusterObjectSet "${COS_NAME}" reports Ready as False with Reason PreconditionsNotMet and Message includes:
+    Then ClusterObjectSet "${COS_NAME}" reports Ready as False with Reason InvalidSpecification and Message includes:
     """
       check rejected phase "resources": phase "resources": /v1, Kind=Pod ${TEST_NAMESPACE}/bad-pod: Pod "bad-pod" is invalid: spec.containers: Required value.
     """
+    And ClusterObjectSet "${COS_NAME}" reports phase "resources" with status InvalidSpecification
 
   Scenario: ClusterObjectSet recovers once a missing target namespace is created
     When ClusterObjectSet is applied

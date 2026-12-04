@@ -413,3 +413,162 @@ func TestClusterObjectSetDigestImmutable(t *testing.T) {
 	err := c.Status().Update(t.Context(), cos)
 	require.True(t, errors.IsInvalid(err), "expected update to fail as invalid, but got: %v", err)
 }
+
+func TestClusterObjectSetObservedPhaseValidation(t *testing.T) {
+	c := newClient(t)
+
+	cmRef := func() ObjectReference {
+		return ObjectReference{APIVersion: "v1", Kind: "ConfigMap", Namespace: "ns", Name: "cm"}
+	}
+	withEntry := func(entry ObjectStatus) ObservedPhase {
+		return ObservedPhase{Status: PhaseStatusStabilizing, ObjectDetails: []ObjectStatus{entry}}
+	}
+
+	for _, tc := range []struct {
+		name        string
+		cosName     string
+		phase       ObservedPhase
+		wantInvalid string
+	}{
+		{
+			name:    "entry with probes and ownership is valid",
+			cosName: "cos-phase-valid-1",
+			phase: withEntry(ObjectStatus{
+				Object:       cmRef(),
+				ProbeResults: []ObjectProbeResult{{Type: "Progress", Status: ObjectProbeResultStatusFalse, Messages: []string{"m"}}},
+				Ownership:    ObjectOwnershipSuperseded,
+			}),
+		},
+		{
+			name:    "entry awaiting deletion is valid",
+			cosName: "cos-phase-deletion-1",
+			phase:   withEntry(ObjectStatus{Object: cmRef(), Deletion: ObjectDeletionAwaitingDeletion}),
+		},
+		{
+			name:    "ObjectCollision status is valid",
+			cosName: "cos-phase-collision-1",
+			phase:   ObservedPhase{Status: PhaseStatusObjectCollision},
+		},
+		{
+			name:        "Reconciling status is rejected",
+			cosName:     "cos-phase-reconciling-1",
+			phase:       ObservedPhase{Status: PhaseStatus("Reconciling")},
+			wantInvalid: "Unsupported value",
+		},
+		{
+			name:        "entry without probeResults, ownership, or deletion is rejected",
+			cosName:     "cos-phase-empty-1",
+			phase:       withEntry(ObjectStatus{Object: cmRef()}),
+			wantInvalid: "at least one of probeResults, ownership, or deletion must be set",
+		},
+		{
+			name:    "probe types must be unique",
+			cosName: "cos-phase-dupprobe-1",
+			phase: withEntry(ObjectStatus{Object: cmRef(), ProbeResults: []ObjectProbeResult{
+				{Type: "Progress", Status: ObjectProbeResultStatusFalse},
+				{Type: "Progress", Status: ObjectProbeResultStatusUnknown},
+			}}),
+			wantInvalid: "Duplicate value",
+		},
+		{
+			name:        "passing probe status is rejected",
+			cosName:     "cos-phase-probetrue-1",
+			phase:       withEntry(ObjectStatus{Object: cmRef(), ProbeResults: []ObjectProbeResult{{Type: "Progress", Status: ObjectProbeResultStatus("True")}}}),
+			wantInvalid: "Unsupported value",
+		},
+		{
+			name:        "unknown ownership is rejected",
+			cosName:     "cos-phase-badownership-1",
+			phase:       withEntry(ObjectStatus{Object: cmRef(), Ownership: ObjectOwnership("Owned")}),
+			wantInvalid: "Unsupported value",
+		},
+		{
+			name:    "object apiVersion is required",
+			cosName: "cos-phase-noapiversion-1",
+			phase: withEntry(ObjectStatus{
+				Object:    ObjectReference{Kind: "ConfigMap", Namespace: "ns", Name: "cm"},
+				Ownership: ObjectOwnershipColliding,
+			}),
+			wantInvalid: "apiVersion: Required value",
+		},
+		{
+			name:    "object apiVersion must be a version or group/version",
+			cosName: "cos-phase-badapiversion-1",
+			phase: withEntry(ObjectStatus{
+				Object:    ObjectReference{APIVersion: "Apps/V1", Kind: "Deployment", Namespace: "ns", Name: "d"},
+				Ownership: ObjectOwnershipColliding,
+			}),
+			wantInvalid: "apiVersion must be a version or group/version",
+		},
+		{
+			name:    "object kind is required",
+			cosName: "cos-phase-nokind-1",
+			phase: withEntry(ObjectStatus{
+				Object:    ObjectReference{APIVersion: "v1", Namespace: "ns", Name: "cm"},
+				Ownership: ObjectOwnershipColliding,
+			}),
+			wantInvalid: "kind: Required value",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cos := &ClusterObjectSet{
+				ObjectMeta: metav1.ObjectMeta{Name: tc.cosName},
+				Spec: ClusterObjectSetSpec{
+					Group:          strings.TrimSuffix(tc.cosName, "-1"),
+					Revision:       1,
+					LifecycleState: ClusterObjectSetLifecycleStateActive,
+					ClusterObjectSetContent: ClusterObjectSetContent{
+						CollisionProtection: CollisionProtectionPrevent,
+						Phases:              []ClusterObjectSetPhase{{Name: "deploy", Objects: []ClusterObjectSetObject{}}},
+					},
+				},
+			}
+			require.NoError(t, c.Create(t.Context(), cos))
+
+			phase := tc.phase
+			phase.Name = "deploy"
+			phase.Digest = "sha256:abc123"
+			phase.LastTransitionTime = metav1.Now()
+			cos.Status.ObservedPhases = []ObservedPhase{phase}
+			err := c.Status().Update(t.Context(), cos)
+			if tc.wantInvalid == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.True(t, errors.IsInvalid(err), "expected update to fail as invalid, but got: %v", err)
+			require.ErrorContains(t, err, tc.wantInvalid)
+		})
+	}
+}
+
+func TestClusterObjectSetObservedPhaseCompletedAtCannotBeRemoved(t *testing.T) {
+	c := newClient(t)
+
+	cos := &ClusterObjectSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "cos-phase-completedat-noremove-1"},
+		Spec: ClusterObjectSetSpec{
+			Group:          "cos-phase-completedat-noremove",
+			Revision:       1,
+			LifecycleState: ClusterObjectSetLifecycleStateActive,
+			ClusterObjectSetContent: ClusterObjectSetContent{
+				CollisionProtection: CollisionProtectionPrevent,
+				Phases:              []ClusterObjectSetPhase{{Name: "deploy", Objects: []ClusterObjectSetObject{}}},
+			},
+		},
+	}
+	require.NoError(t, c.Create(t.Context(), cos))
+
+	cos.Status.ObservedPhases = []ObservedPhase{{
+		Name:               "deploy",
+		Digest:             "sha256:abc123",
+		Status:             PhaseStatusReady,
+		CompletedAt:        metav1.NewTime(time.Date(2022, 1, 1, 0, 0, 0, 0, time.UTC)),
+		LastTransitionTime: metav1.Now(),
+	}}
+	require.NoError(t, c.Status().Update(t.Context(), cos))
+
+	cos.Status.ObservedPhases[0].CompletedAt = metav1.Time{}
+	err := c.Status().Update(t.Context(), cos)
+	require.True(t, errors.IsInvalid(err), "expected removal to fail as invalid, but got: %v", err)
+	require.ErrorContains(t, err, "completedAt cannot be removed once set")
+}

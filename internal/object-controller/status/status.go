@@ -1,19 +1,17 @@
 package status
 
 import (
-	"fmt"
 	"maps"
 	"slices"
-	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/utils/ptr"
 	"pkg.package-operator.run/boxcutter/machinery"
 	"pkg.package-operator.run/boxcutter/machinery/types"
 	"pkg.package-operator.run/boxcutter/validation"
-	"sigs.k8s.io/structured-merge-diff/v6/fieldpath"
 
 	ocv1 "github.com/operator-framework/operator-controller/api/v1"
 )
@@ -39,7 +37,7 @@ func addObjectCounts(agg *ocv1.ObjectCounts, counts ocv1.ObjectCounts) {
 	*agg.Ready += ptr.Deref(counts.Ready, 0)
 }
 
-func UpdateObservedPhasesForReconcile(mapper apimeta.RESTMapper, objSet *ocv1.ClusterObjectSet, rres machinery.RevisionResult, now metav1.Time) {
+func UpdateObservedPhasesForReconcile(objSet *ocv1.ClusterObjectSet, rres machinery.RevisionResult, now metav1.Time) {
 	if objSet == nil || rres == nil {
 		return
 	}
@@ -100,81 +98,75 @@ func UpdateObservedPhasesForReconcile(mapper apimeta.RESTMapper, objSet *ocv1.Cl
 			precedingPhasesComplete = false
 		}
 
-		isPaused := false
+		var (
+			hasCollision  bool
+			hasProgressed bool
+			allSynced     = true
+			allProbesPass = true
+		)
 		for _, pobj := range pres.GetObjects() {
 			if pobj.IsComplete() {
 				*phaseObjectCounts.Ready++
 			}
+			synced := false
 			switch pobj.Action() {
 			case machinery.ActionCreated:
 				if !pobj.IsPaused() {
 					*phaseObjectCounts.Present++
 					*phaseObjectCounts.Synced++
+					synced = true
 				}
 			case machinery.ActionIdle:
 				*phaseObjectCounts.Present++
 				*phaseObjectCounts.Synced++
+				synced = true
 			case machinery.ActionProgressed:
 				*phaseObjectCounts.Present++
+				hasProgressed = true
 			case machinery.ActionUpdated, machinery.ActionRecovered:
 				*phaseObjectCounts.Present++
 				if !pobj.IsPaused() {
 					*phaseObjectCounts.Synced++
+					synced = true
 				}
 			case machinery.ActionCollision:
-				// TODO: collect object collisions and put in status
+				hasCollision = true
 			}
+			allSynced = allSynced && synced
+			allProbesPass = allProbesPass && progressionProbePasses(pobj)
 
-			// track for phase status derivation
-			if pobj.IsPaused() {
-				isPaused = true
+			// Probe results of paused objects describe expected pending work; only
+			// collisions are actionable while a phase is paused.
+			if details, ok := objectEntry(pobj, !pobj.IsPaused()); ok {
+				observedPhase.ObjectDetails = append(observedPhase.ObjectDetails, details)
 			}
 		}
 
-		var (
-			// TODO: consider reframing as one or more objects have transitioned (rather than all - since there can be differences b/w the revisions)
-			isSuperseded  = (HasSupersededObject(pres) && pres.IsComplete()) || (len(pres.GetObjects()) > 0 && pres.HasProgressed())
-			isReady       = pres.IsComplete() && !isSuperseded
-			isSynced      = *phaseObjectCounts.Synced == *phaseObjectCounts.Total
-			isReconciling = !isSynced && !isPaused
-		)
-
 		switch {
-		case isReady:
+		case hasCollision:
+			observedPhase.Status = ocv1.PhaseStatusObjectCollision
+			observedPhase.Message = "one or more objects cannot be adopted under the collision protection policy"
+		case hasProgressed:
+			observedPhase.Status = ocv1.PhaseStatusSuperseded
+			observedPhase.Message = "at least one object has been adopted by a newer revision"
+		case allSynced && allProbesPass:
 			observedPhase.Status = ocv1.PhaseStatusReady
 			observedPhase.Message = "all objects are ready"
-		case isSuperseded:
-			observedPhase.Status = ocv1.PhaseStatusSuperseded
-			observedPhase.Message = "all objects have progressed to a new revision"
-		case isSynced:
+		case allSynced:
 			observedPhase.Status = ocv1.PhaseStatusStabilizing
 			observedPhase.Message = "all objects are synced; waiting for them to become ready"
-		case isReconciling:
-			// TODO: deal with surfacing collisions
-			// TODO: reconsider splitting into the cases where reconciling might appear (e.g. ObjectCollision, objects are transitioning to another revision, etc.)
-			observedPhase.Status = ocv1.PhaseStatusReconciling
-			observedPhase.Message = "phase is being reconciled"
 		default:
-			// read-only while an earlier phase is still rolling out.
 			observedPhase.Status = ocv1.PhaseStatusPending
 			observedPhase.Message = "waiting for previous phases to be ready"
 		}
 
-		if !isReady && !isSuperseded {
-			for _, obj := range pres.GetObjects() {
-				if obj.IsComplete() || obj.Action() == machinery.ActionProgressed {
-					continue
-				}
-				observedPhase.ObjectDetails = append(observedPhase.ObjectDetails, objectStatus(mapper, obj))
-			}
-		}
 		addObjectCounts(&aggregate, phaseObjectCounts)
 		updateObservedPhaseStatus(objSet, observedPhase, now)
 	}
 	objSet.Status.ObjectCounts = aggregate
 }
 
-func UpdateObservedPhasesForTeardown(mapper apimeta.RESTMapper, objSet *ocv1.ClusterObjectSet, tres machinery.RevisionTeardownResult, now metav1.Time) {
+func UpdateObservedPhasesForTeardown(objSet *ocv1.ClusterObjectSet, tres machinery.RevisionTeardownResult, now metav1.Time) {
 	if objSet == nil || tres == nil {
 		return
 	}
@@ -204,21 +196,19 @@ func UpdateObservedPhasesForTeardown(mapper apimeta.RESTMapper, objSet *ocv1.Clu
 		if name, ok := tres.GetActivePhaseName(); ok && name == pres.GetName() {
 			observedPhase.Status = ocv1.PhaseStatusArchiving
 			observedPhase.Message = "removing all phase objects owned by this object set"
+			// Only the active teardown phase lists its objects awaiting deletion.
+			for _, ref := range pres.Waiting() {
+				observedPhase.ObjectDetails = append(observedPhase.ObjectDetails, ocv1.ObjectStatus{
+					Object:   objectReference(ref.GroupVersionKind, ref.Namespace, ref.Name),
+					Deletion: ocv1.ObjectDeletionAwaitingDeletion,
+				})
+			}
 		} else if slices.Contains(tres.GetGonePhaseNames(), pres.GetName()) {
 			observedPhase.Status = ocv1.PhaseStatusArchived
 			observedPhase.Message = "all phase objects owned by this object set have been removed"
 		} else {
 			observedPhase.Status = ocv1.PhaseStatusPending
 			observedPhase.Message = "waiting for later phases to complete teardown"
-		}
-		for _, ref := range pres.Waiting() {
-			observedPhase.ObjectDetails = append(observedPhase.ObjectDetails, ocv1.ObjectStatus{
-				Group:     ref.Group,
-				Resource:  resourceFor(mapper, ref),
-				Namespace: ref.Namespace,
-				Name:      ref.Name,
-				Messages:  []string{"awaiting deletion"},
-			})
 		}
 		updateObservedPhaseStatus(objSet, observedPhase, now)
 	}
@@ -262,146 +252,86 @@ func updateObservedPhaseStatus(objSet *ocv1.ClusterObjectSet, observedPhase ocv1
 	objSet.Status.ObservedPhases = append(objSet.Status.ObservedPhases, observedPhase)
 }
 
-// HasSupersededObject reports whether any object in the phase has been adopted
-// by a newer sibling revision (machinery.ActionProgressed). boxcutter only emits
-// ActionProgressed for a newer sibling (a foreign owner is a collision), so no
-// revision comparison is needed here.
-func HasSupersededObject(pres machinery.PhaseResult) bool {
-	for _, ores := range pres.GetObjects() {
-		if ores.Action() == machinery.ActionProgressed {
-			return true
-		}
-	}
-	return false
+// progressionProbePasses reports whether obj's progression probe result is True.
+// An object without a progression probe result has no probe to fail.
+func progressionProbePasses(obj machinery.ObjectResult) bool {
+	result, ok := obj.ProbeResults()[types.ProgressProbeType]
+	return !ok || result.Status == types.ProbeStatusTrue
 }
 
-// resourceFor returns the lowercase, plural resource name for ref's GroupVersionKind,
-// as required by ObjectStatus.resource. It resolves the resource via the RESTMapper so
-// that, e.g., a ConfigMap is reported as "configmaps" rather than the "ConfigMap" kind
-// (which would fail the field's dns1035 label validation and cause the status update to
-// be rejected). When the type is not yet known to the mapper (for example a CRD applied
-// by an earlier phase whose discovery has not propagated), it falls back to the
-// lowercased kind, which is still a dns1035-valid identifier for the type.
-func resourceFor(mapper apimeta.RESTMapper, ref types.ObjectRef) string {
-	if mapper != nil {
-		var versions []string
-		if ref.Version != "" {
-			versions = []string{ref.Version}
-		}
-		if mapping, err := mapper.RESTMapping(ref.GroupKind(), versions...); err == nil {
-			return mapping.Resource.Resource
-		}
-	}
-	return strings.ToLower(ref.Kind)
-}
+// maxProbeMessages is the maximum number of messages in an ObjectProbeResult.
+const maxProbeMessages = 18
 
-// objectStatus returns details describing why obj is not yet complete.
-func objectStatus(mapper apimeta.RESTMapper, obj machinery.ObjectResult) ocv1.ObjectStatus {
-	ref := types.ToObjectRef(obj.Object())
-	objStatus := ocv1.ObjectStatus{
-		Group:     ref.Group,
-		Resource:  resourceFor(mapper, ref),
-		Namespace: ref.Namespace,
-		Name:      ref.Name,
-	}
+// objectEntry returns obj's objectDetails entry and true when obj has at least one
+// reportable fact: an ownership it does not hold (Colliding or Superseded), or
+// (when includeProbes is set) a progression probe result that is False or Unknown.
+func objectEntry(obj machinery.ObjectResult, includeProbes bool) (ocv1.ObjectStatus, bool) {
+	var entry ocv1.ObjectStatus
 
-	if obj.IsPaused() && obj.Action() != machinery.ActionIdle {
-		objStatus.Messages = pausedObjectMessages(obj)
-		return objStatus
-	}
-
-	var msgs []string
-
-	if obj.Action() == machinery.ActionCollision {
-		msgs = append(msgs, "object ownership collision")
-	}
-
-	probes := obj.ProbeResults()
-	for _, probeType := range slices.Sorted(maps.Keys(probes)) {
-		result := probes[probeType]
-		if result.Status == types.ProbeStatusTrue {
-			continue
-		}
-		for _, m := range result.Messages {
-			msgs = append(msgs, truncateMessage(fmt.Sprintf("%s: %s", probeType, m)))
-		}
-		if len(result.Messages) == 0 {
-			msgs = append(msgs, truncateMessage(fmt.Sprintf("%s: %s", probeType, result.Status)))
-		}
-	}
-
-	if len(msgs) == 0 {
-		msgs = append(msgs, "not yet complete")
-	} else if len(msgs) > 18 {
-		msgs = msgs[:17]
-		msgs = append(msgs, "additional objectDetails messages were removed for size constraints")
-	}
-
-	objStatus.Messages = msgs
-	return objStatus
-}
-
-// pausedObjectMessages returns messages describing why a paused object is not
-// idle, including field-level diff details when available.
-func pausedObjectMessages(obj machinery.ObjectResult) []string {
-	var summary string
 	switch obj.Action() {
-	case machinery.ActionCreated:
-		return []string{"object does not exist"}
-	case machinery.ActionRecovered:
-		summary = "object was modified by another actor"
 	case machinery.ActionCollision:
-		summary = "object ownership collision"
-	default:
-		summary = "object content has changed"
+		entry.Ownership = ocv1.ObjectOwnershipColliding
+	case machinery.ActionProgressed:
+		entry.Ownership = ocv1.ObjectOwnershipSuperseded
 	}
 
-	if details := compareDetails(obj); len(details) > 0 {
-		summary += "\n" + strings.Join(details, "\n")
+	if includeProbes {
+		probes := obj.ProbeResults()
+		for _, probeType := range slices.Sorted(maps.Keys(probes)) {
+			var status ocv1.ObjectProbeResultStatus
+			switch result := probes[probeType]; result.Status {
+			case types.ProbeStatusFalse:
+				status = ocv1.ObjectProbeResultStatusFalse
+			case types.ProbeStatusUnknown:
+				status = ocv1.ObjectProbeResultStatusUnknown
+			default:
+				continue
+			}
+			entry.ProbeResults = append(entry.ProbeResults, ocv1.ObjectProbeResult{
+				Type:     probeType,
+				Status:   status,
+				Messages: boundedMessages(probes[probeType].Messages),
+			})
+		}
 	}
-	return []string{truncateMessage(summary)}
+
+	if entry.Ownership == "" && len(entry.ProbeResults) == 0 {
+		return ocv1.ObjectStatus{}, false
+	}
+	o := obj.Object()
+	entry.Object = objectReference(o.GetObjectKind().GroupVersionKind(), o.GetNamespace(), o.GetName())
+	return entry, true
 }
 
-// compareResulter is implemented by ObjectResult types that expose field-level
-// comparison results.
-type compareResulter interface {
-	CompareResult() machinery.CompareResult
+// objectReference returns the objectDetails identity of an object.
+func objectReference(gvk schema.GroupVersionKind, namespace, name string) ocv1.ObjectReference {
+	return ocv1.ObjectReference{
+		APIVersion: gvk.GroupVersion().String(),
+		Kind:       gvk.Kind,
+		Namespace:  namespace,
+		Name:       name,
+	}
 }
 
-// compareDetails extracts human-readable field diff lines (added, modified,
-// removed) from obj's CompareResult, if obj implements compareResulter.
-func compareDetails(obj machinery.ObjectResult) []string {
-	cr, ok := obj.(compareResulter)
-	if !ok {
-		return nil
+// boundedMessages truncates messages to the API limits: each message to
+// maxMessageLength runes, and at most maxProbeMessages messages, the last
+// noting that others were removed.
+func boundedMessages(messages []string) []string {
+	var out []string
+	for _, m := range messages {
+		out = append(out, truncateMessage(m))
 	}
-	comp := cr.CompareResult().Comparison
-	if comp == nil {
-		return nil
+	if len(out) > maxProbeMessages {
+		out = append(out[:maxProbeMessages-1], "additional messages were removed for size constraints")
 	}
-	var details []string
-	if comp.Added != nil && !comp.Added.Empty() {
-		comp.Added.Leaves().Iterate(func(p fieldpath.Path) {
-			details = append(details, fmt.Sprintf(" - added: %s", p))
-		})
-	}
-	if comp.Modified != nil && !comp.Modified.Empty() {
-		comp.Modified.Leaves().Iterate(func(p fieldpath.Path) {
-			details = append(details, fmt.Sprintf(" - modified: %s", p))
-		})
-	}
-	if comp.Removed != nil && !comp.Removed.Empty() {
-		comp.Removed.Leaves().Iterate(func(p fieldpath.Path) {
-			details = append(details, fmt.Sprintf(" - removed: %s", p))
-		})
-	}
-	return details
+	return out
 }
 
 // isRecoverablePhaseValidation reports whether a PhaseValidationError represents a
 // recoverable precondition failure — specifically, a dry-run rejection caused by RBAC
-// not yet propagated (Forbidden/Unauthorized) or a dependency CRD not yet registered
-// (NoMatch). The controller retries automatically; no spec change is required.
+// not yet propagated (Forbidden/Unauthorized), a dependency CRD not yet registered
+// (NoMatch), or a dependency such as the target namespace not existing yet (NotFound).
+// The controller retries automatically; no spec change is required.
 // Returns false for permanent failures (invalid phase name, schema violations,
 // duplicate objects) or any mixture of recoverable and permanent errors.
 func isRecoverablePhaseValidation(verr *validation.PhaseValidationError) bool {
@@ -419,13 +349,15 @@ func isRecoverablePhaseValidation(verr *validation.PhaseValidationError) bool {
 }
 
 // isRecoverableObjectError reports whether an object-level error is a recoverable
-// dry-run rejection: Forbidden or Unauthorized (RBAC not yet propagated) or a
-// NoMatch error (dependency CRD not yet registered). errors.As traverses the unwrap
+// dry-run rejection: Forbidden or Unauthorized (RBAC not yet propagated), a NoMatch
+// error (dependency CRD not yet registered), or NotFound (a dependency such as the
+// target namespace does not exist yet). errors.As traverses the unwrap
 // chain, so this works whether or not the error is further wrapped in a
 // validation.DryRunValidationError.
 func isRecoverableObjectError(err error) bool {
 	return apierrors.IsForbidden(err) ||
 		apierrors.IsUnauthorized(err) ||
+		apierrors.IsNotFound(err) ||
 		apimeta.IsNoMatchError(err)
 }
 

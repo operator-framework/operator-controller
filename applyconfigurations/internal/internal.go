@@ -478,6 +478,42 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: total
       type:
         scalar: numeric
+- name: com.github.operator-framework.operator-controller.api.v1.ObjectDeletion
+  scalar: string
+- name: com.github.operator-framework.operator-controller.api.v1.ObjectOwnership
+  scalar: string
+- name: com.github.operator-framework.operator-controller.api.v1.ObjectProbeResult
+  map:
+    fields:
+    - name: messages
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: atomic
+    - name: status
+      type:
+        namedType: com.github.operator-framework.operator-controller.api.v1.ObjectProbeResultStatus
+    - name: type
+      type:
+        scalar: string
+- name: com.github.operator-framework.operator-controller.api.v1.ObjectProbeResultStatus
+  scalar: string
+- name: com.github.operator-framework.operator-controller.api.v1.ObjectReference
+  map:
+    fields:
+    - name: apiVersion
+      type:
+        scalar: string
+    - name: kind
+      type:
+        scalar: string
+    - name: name
+      type:
+        scalar: string
+    - name: namespace
+      type:
+        scalar: string
 - name: com.github.operator-framework.operator-controller.api.v1.ObjectSelector
   map:
     fields:
@@ -493,24 +529,23 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.operator-framework.operator-controller.api.v1.ObjectStatus
   map:
     fields:
-    - name: group
+    - name: deletion
       type:
-        scalar: string
-    - name: messages
+        namedType: com.github.operator-framework.operator-controller.api.v1.ObjectDeletion
+    - name: object
+      type:
+        namedType: com.github.operator-framework.operator-controller.api.v1.ObjectReference
+    - name: ownership
+      type:
+        namedType: com.github.operator-framework.operator-controller.api.v1.ObjectOwnership
+    - name: probeResults
       type:
         list:
           elementType:
-            scalar: string
-          elementRelationship: atomic
-    - name: name
-      type:
-        scalar: string
-    - name: namespace
-      type:
-        scalar: string
-    - name: resource
-      type:
-        scalar: string
+            namedType: com.github.operator-framework.operator-controller.api.v1.ObjectProbeResult
+          elementRelationship: associative
+          keys:
+          - type
 - name: com.github.operator-framework.operator-controller.api.v1.ObjectType
   scalar: string
 - name: com.github.operator-framework.operator-controller.api.v1.ObservedPhase

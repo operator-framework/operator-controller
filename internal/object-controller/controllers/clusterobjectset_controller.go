@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 	"time"
 
@@ -27,7 +26,6 @@ import (
 	"k8s.io/client-go/util/workqueue"
 	"k8s.io/utils/clock"
 	"pkg.package-operator.run/boxcutter"
-	"pkg.package-operator.run/boxcutter/machinery"
 	machinerytypes "pkg.package-operator.run/boxcutter/machinery/types"
 	"pkg.package-operator.run/boxcutter/ownerhandling"
 	"pkg.package-operator.run/boxcutter/probing"
@@ -248,7 +246,7 @@ func (c *ClusterObjectSetReconciler) reconcile(ctx context.Context, cos *ocv1.Cl
 	reconcileTime := metav1.NewTime(c.Clock.Now())
 	// Set object counts and phase status
 	// TODO: refactor and move condition setting operations into status pkg
-	status.UpdateObservedPhasesForReconcile(c.Client.RESTMapper(), cos, rres, reconcileTime)
+	status.UpdateObservedPhasesForReconcile(cos, rres, reconcileTime)
 
 	// Report revision-level preflight validation failures and re-check on a flat timer:
 	// the dry-run can be rejected for reasons that clear without a spec change (e.g. RBAC
@@ -259,125 +257,29 @@ func (c *ClusterObjectSetReconciler) reconcile(ctx context.Context, cos *ocv1.Cl
 		return ctrl.Result{RequeueAfter: validationRetryInterval}, nil
 	}
 
-	// Phases are reconciled in order; once a phase is incomplete, later phases are
-	// only observed read-only (paused). A paused phase's preflight dry-run can fail
-	// for reasons that resolve once earlier phases roll out (e.g. a Namespace a
-	// later phase depends on has not been created yet), so its validation error is
-	// not actionable yet. Only treat a phase's validation error as a terminal
-	// validation failure while every preceding phase is complete; otherwise skip it
-	// and let the rollout status (and the progress deadline) below take over.
-	// Collisions are still reported for paused phases below: an object owned by
-	// another controller does not become ownable just because earlier phases roll
-	// out, so it remains actionable regardless of phase ordering.
-	precedingPhasesComplete := true
-	for _, pres := range rres.GetPhases() {
-		if verr := pres.GetValidationError(); verr != nil {
-			if !precedingPhasesComplete {
-				// Paused downstream phase: an earlier phase is still rolling out.
-				l.V(1).Info("ignoring paused phase preflight validation error while an earlier phase rolls out", "phase", pres.GetName(), "err", verr.Error())
-				continue
-			}
-			l.Error(fmt.Errorf("%w", verr), "phase preflight validation failed, retrying after 10s", "phase", pres.GetName())
-			markAsNotReady(cos, ocv1.ClusterObjectSetReasonPreconditionsNotMet, fmt.Sprintf("A preflight check rejected phase %q: %v.", pres.GetName(), verr))
+	// The Ready condition is derived from the phase statuses computed above. See
+	// status.DeriveReadyCondition for the order in which phase statuses decide it.
+	outcome := status.DeriveReadyCondition(cos.Status.ObservedPhases)
+	if !outcome.Ready {
+		l.V(1).Info("revision not ready", "reason", outcome.Reason, "message", outcome.Message)
+		markAsNotReady(cos, outcome.Reason, outcome.Message)
+		if outcome.Retry {
+			// Preflight checks and collisions can clear without a spec change (e.g. RBAC
+			// or a dependency CRD still propagating, or a conflicting object removed),
+			// and those inputs are not watched, so re-check on a flat timer.
 			return ctrl.Result{RequeueAfter: validationRetryInterval}, nil
 		}
-
-		if !pres.IsComplete() {
-			precedingPhasesComplete = false
-		}
-
-		var collidingObjs []string
-		for _, ores := range pres.GetObjects() {
-			if ores.Action() != machinery.ActionCollision {
-				continue
-			}
-			obj := ores.Object()
-			name := obj.GetName()
-			if ns := obj.GetNamespace(); ns != "" {
-				name = ns + "/" + name
-			}
-			gvk := obj.GetObjectKind().GroupVersionKind()
-			desc := fmt.Sprintf("%s.%s %q", gvk.Kind, gvk.GroupVersion().String(), name)
-			if coll, ok := ores.(machinery.ObjectResultCollision); ok {
-				if owner, hasOwner := coll.ConflictingOwner(); hasOwner {
-					desc += fmt.Sprintf(" is owned by %s %q", owner.Kind, owner.Name)
-				}
-			}
-			collidingObjs = append(collidingObjs, desc)
-		}
-
-		if len(collidingObjs) > 0 {
-			l.Error(fmt.Errorf("object collision detected"), "object collision, retrying after 10s", "phase", pres.GetName(), "collisions", collidingObjs)
-			markAsNotReady(cos, ocv1.ClusterObjectSetReasonObjectCollision,
-				fmt.Sprintf("Cannot take ownership of %d object(s) in phase %q because they are owned by another controller or already exist. Remove the conflicting owner or object, or create a new ClusterObjectSet with a more permissive collisionProtection setting.", len(collidingObjs), pres.GetName()))
-			return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
-		}
+		return ctrl.Result{}, nil
 	}
 
-	// A revision whose objects have all been adopted by a newer sibling revision can
-	// report IsComplete() (progressed objects count as complete), but it is superseded,
-	// not successfully rolled out: skip the completion branch so it does not
-	// report AllObjectsReady or record a first completion
-	// (completedAt) that would identify it as the installed revision.
-	superseded := slices.ContainsFunc(rres.GetPhases(), status.HasSupersededObject)
-	//nolint:nestif // Keep completion and per-phase readiness reporting together.
-	if rres.IsComplete() && !superseded {
-		markAsReady(cos, ocv1.ClusterObjectSetReasonAllObjectsReady, "All objects are at the desired state")
+	markAsReady(cos, outcome.Reason, outcome.Message)
 
-		// Record the timestamp of the first time the revision was observed to be
-		// ready. This is set once and never changes for subsequent reconciliations.
-		// It also serves as the signal that the revision has completed its rollout,
-		// which the ClusterExtension controller uses to determine the installed revision.
-		if cos.Status.CompletedAt.IsZero() {
-			cos.Status.CompletedAt = reconcileTime
-		}
-	} else {
-		var notReadyMsgs []string
-		for _, pres := range rres.GetPhases() {
-			if pres.IsComplete() {
-				continue
-			}
-			for _, ores := range pres.GetObjects() {
-				if ores.IsPaused() && ores.Action() == machinery.ActionCreated {
-					// Skip probe checks of objects not yet created
-					continue
-				}
-				// we probably want an AvailabilityProbeType and run through all of them independently of whether
-				// the revision is complete or not
-				pr := ores.ProbeResults()[boxcutter.ProgressProbeType]
-				if pr.Status == machinerytypes.ProbeStatusTrue {
-					continue
-				}
-				obj := ores.Object()
-				gvk := obj.GetObjectKind().GroupVersionKind()
-				// Count every not-ready object (the condition reports the count); the
-				// per-object detail here is for the V(1) debug log, not the message.
-				notReadyMsgs = append(notReadyMsgs, fmt.Sprintf(
-					"Object %s.%s %s/%s: %v",
-					gvk.Kind, gvk.GroupVersion().String(),
-					obj.GetNamespace(), obj.GetName(), strings.Join(pr.Messages, " and "),
-				))
-			}
-		}
-
-		// Stable generic summary used when there is no per-object detail; the detailed
-		// path reports the count. Per-object detail is kept out of the condition message
-		// and logged at V(1) for debugging.
-		const genericNotReadyMsg = "Objects are not yet ready."
-		if len(notReadyMsgs) > 0 {
-			l.V(1).Info("objects not yet ready", "count", len(notReadyMsgs), "details", notReadyMsgs)
-		}
-		// Precedence: Superseded > ObjectsNotReady.
-		switch {
-		case superseded:
-			markAsNotReady(cos, ocv1.ClusterObjectSetReasonSuperseded, "Object(s) have been adopted by a newer revision of the object set.")
-		default:
-			notReadyMsg := genericNotReadyMsg
-			if len(notReadyMsgs) > 0 {
-				notReadyMsg = fmt.Sprintf("%d object(s) are not yet ready.", len(notReadyMsgs))
-			}
-			markAsNotReady(cos, ocv1.ClusterObjectSetReasonObjectsNotReady, notReadyMsg)
-		}
+	// Record the timestamp of the first time the revision was observed to be
+	// ready. This is set once and never changes for subsequent reconciliations.
+	// It also serves as the signal that the revision has completed its rollout,
+	// which the ClusterExtension controller uses to determine the installed revision.
+	if cos.Status.CompletedAt.IsZero() {
+		cos.Status.CompletedAt = reconcileTime
 	}
 
 	return ctrl.Result{}, nil
@@ -403,7 +305,7 @@ func (c *ClusterObjectSetReconciler) archive(ctx context.Context, revisionEngine
 		return ctrl.Result{}, fmt.Errorf("error archiving revision: %v", err)
 	}
 	teardownTime := metav1.NewTime(c.Clock.Now())
-	status.UpdateObservedPhasesForTeardown(c.Client.RESTMapper(), cos, tdres, teardownTime)
+	status.UpdateObservedPhasesForTeardown(cos, tdres, teardownTime)
 	if tdres != nil && !tdres.IsComplete() {
 		markAsArchiving(cos)
 		return ctrl.Result{RequeueAfter: 5 * time.Second}, nil

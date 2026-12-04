@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -560,10 +561,8 @@ func Test_ClusterObjectSetReconciler_Reconcile_RevisionReconciliation(t *testing
 			},
 		},
 		{
-			name: "set Ready:True:AllObjectsReady condition and completedAt on successful revision rollout",
-			revisionResult: newMockRevisionResult(mockCtrl, revisionResultConfig{
-				isComplete: true,
-			}),
+			name:                    "set Ready:True:AllObjectsReady condition and completedAt on successful revision rollout",
+			revisionResult:          newCompletedRevisionResult(mockCtrl, "everything"),
 			reconcilingRevisionName: clusterObjectSetName,
 			existingObjs: func() []client.Object {
 				ext := newTestClusterExtension()
@@ -587,10 +586,8 @@ func Test_ClusterObjectSetReconciler_Reconcile_RevisionReconciliation(t *testing
 			},
 		},
 		{
-			name: "completion leaves same-group predecessor lifecycles unchanged regardless of ownership",
-			revisionResult: newMockRevisionResult(mockCtrl, revisionResultConfig{
-				isComplete: true,
-			}),
+			name:                    "completion leaves same-group predecessor lifecycles unchanged regardless of ownership",
+			revisionResult:          newCompletedRevisionResult(mockCtrl, "everything"),
 			reconcilingRevisionName: "test-ext-4",
 			existingObjs: func() []client.Object {
 				ext := newTestClusterExtension()
@@ -690,11 +687,9 @@ func Test_ClusterObjectSetReconciler_Reconcile_CompletedAt(t *testing.T) {
 		validate       func(*testing.T, *ocv1.ClusterObjectSet)
 	}{
 		{
-			name: "sets completedAt to the current time on first successful rollout",
-			revisionResult: newMockRevisionResult(gomock.NewController(t), revisionResultConfig{
-				isComplete: true,
-			}),
-			clock: clocktesting.NewFakeClock(firstReady.Time),
+			name:           "sets completedAt to the current time on first successful rollout",
+			revisionResult: newCompletedRevisionResult(gomock.NewController(t), "everything"),
+			clock:          clocktesting.NewFakeClock(firstReady.Time),
 			existingObjs: func() []client.Object {
 				ext := newTestClusterExtension()
 				rev := newTestClusterObjectSet(t, clusterObjectSetName, ext, testScheme)
@@ -706,11 +701,9 @@ func Test_ClusterObjectSetReconciler_Reconcile_CompletedAt(t *testing.T) {
 			},
 		},
 		{
-			name: "does not overwrite completedAt on a subsequent successful rollout",
-			revisionResult: newMockRevisionResult(gomock.NewController(t), revisionResultConfig{
-				isComplete: true,
-			}),
-			clock: clocktesting.NewFakeClock(laterReady.Time),
+			name:           "does not overwrite completedAt on a subsequent successful rollout",
+			revisionResult: newCompletedRevisionResult(gomock.NewController(t), "everything"),
+			clock:          clocktesting.NewFakeClock(laterReady.Time),
 			existingObjs: func() []client.Object {
 				ext := newTestClusterExtension()
 				rev := newTestClusterObjectSet(t, clusterObjectSetName, ext, testScheme)
@@ -779,6 +772,7 @@ func Test_ClusterObjectSetReconciler_Reconcile_ValidationError_Retries(t *testin
 	for _, tc := range []struct {
 		name           string
 		revisionResult machinery.RevisionResult
+		wantReason     string
 	}{
 		{
 			name: "retries on revision result validation error",
@@ -813,9 +807,32 @@ func Test_ClusterObjectSetReconciler_Reconcile_ValidationError_Retries(t *testin
 					},
 				},
 			}),
+			wantReason: ocv1.ClusterObjectSetReasonPreconditionsNotMet,
 		},
 		{
-			name: "retries on revision result phase validation error",
+			name: "retries on recoverable phase validation error",
+			revisionResult: newMockRevisionResult(mockCtrl, revisionResultConfig{
+				phases: []machinery.PhaseResult{
+					newMockPhaseResult(mockCtrl, phaseResultConfig{
+						validationError: &validation.PhaseValidationError{
+							PhaseName: "everything",
+							Objects: []validation.ObjectValidationError{
+								{
+									ObjectRef: machinerytypes.ObjectRef{
+										GroupVersionKind: schema.GroupVersionKind{Version: "v1", Kind: "ConfigMap"},
+										ObjectKey:        client.ObjectKey{Name: "my-configmap", Namespace: "my-namespace"},
+									},
+									Errors: []error{apierrors.NewForbidden(schema.GroupResource{Resource: "configmaps"}, "my-configmap", fmt.Errorf("not allowed"))},
+								},
+							},
+						},
+					}),
+				},
+			}),
+			wantReason: ocv1.ClusterObjectSetReasonPreconditionsNotMet,
+		},
+		{
+			name: "retries on permanent phase validation error",
 			revisionResult: newMockRevisionResult(mockCtrl, revisionResultConfig{
 				phases: []machinery.PhaseResult{
 					newMockPhaseResult(mockCtrl, phaseResultConfig{
@@ -845,6 +862,7 @@ func Test_ClusterObjectSetReconciler_Reconcile_ValidationError_Retries(t *testin
 					}),
 				},
 			}),
+			wantReason: ocv1.ClusterObjectSetReasonInvalidSpecification,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -880,13 +898,14 @@ func Test_ClusterObjectSetReconciler_Reconcile_ValidationError_Retries(t *testin
 			}, result)
 			require.NoError(t, err)
 
-			// preflight validation failures surface as Ready=False/PreconditionsNotMet.
+			// Preflight validation failures surface as Ready=False with the reason of the
+			// failure: PreconditionsNotMet when recoverable, InvalidSpecification when permanent.
 			updated := &ocv1.ClusterObjectSet{}
 			require.NoError(t, testClient.Get(t.Context(), client.ObjectKey{Name: clusterObjectSetName}, updated))
 			cond := meta.FindStatusCondition(updated.Status.Conditions, ocv1.ClusterObjectSetTypeReady)
 			require.NotNil(t, cond)
 			require.Equal(t, metav1.ConditionFalse, cond.Status)
-			require.Equal(t, ocv1.ClusterObjectSetReasonPreconditionsNotMet, cond.Reason)
+			require.Equal(t, tc.wantReason, cond.Reason)
 		})
 	}
 }
@@ -1030,7 +1049,7 @@ func Test_ClusterObjectSetReconciler_Reconcile_ReferencedContentValidationRecove
 
 	engine := newMockRevisionEngineWithReconcile(mockCtrl,
 		func(context.Context, machinerytypes.Revision, ...machinerytypes.RevisionReconcileOption) (machinery.RevisionResult, error) {
-			return newMockRevisionResult(mockCtrl, revisionResultConfig{isComplete: true}), nil
+			return newCompletedRevisionResult(mockCtrl, "everything"), nil
 		}, nil)
 	r := &controllers.ClusterObjectSetReconciler{
 		Client:                testClient,
@@ -1097,7 +1116,7 @@ func Test_ClusterObjectSetReconciler_Reconcile_MissingReferencedSecretRecovers(t
 
 	engine := newMockRevisionEngineWithReconcile(mockCtrl,
 		func(context.Context, machinerytypes.Revision, ...machinerytypes.RevisionReconcileOption) (machinery.RevisionResult, error) {
-			return newMockRevisionResult(mockCtrl, revisionResultConfig{isComplete: true}), nil
+			return newCompletedRevisionResult(mockCtrl, "everything"), nil
 		}, nil)
 	r := &controllers.ClusterObjectSetReconciler{
 		Client:                testClient,
@@ -1670,6 +1689,18 @@ func newMockRevisionResult(ctrl *gomock.Controller, cfg revisionResultConfig) *m
 	m.EXPECT().HasProgressed().Return(cfg.hasProgressed).AnyTimes()
 	m.EXPECT().String().Return(cfg.str).AnyTimes()
 	return m
+}
+
+// newCompletedRevisionResult returns a complete revision result reporting one
+// complete phase result, without objects, for each of the given phase names. The
+// Ready condition is derived from phase statuses, so a complete result must
+// report every phase declared by the ClusterObjectSet.
+func newCompletedRevisionResult(ctrl *gomock.Controller, phaseNames ...string) *mockmachinery.MockRevisionResult {
+	phases := make([]machinery.PhaseResult, 0, len(phaseNames))
+	for _, name := range phaseNames {
+		phases = append(phases, newMockPhaseResult(ctrl, phaseResultConfig{name: name, isComplete: true}))
+	}
+	return newMockRevisionResult(ctrl, revisionResultConfig{isComplete: true, phases: phases})
 }
 
 type phaseResultConfig struct {
