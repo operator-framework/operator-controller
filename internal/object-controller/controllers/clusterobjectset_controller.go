@@ -207,7 +207,12 @@ func (c *ClusterObjectSetReconciler) reconcile(ctx context.Context, cos *ocv1.Cl
 		return ctrl.Result{RequeueAfter: validationRetryInterval}, nil
 	}
 
-	revisionEngine, err := c.RevisionEngineFactory.CreateRevisionEngine(ctx, cos)
+	watches := &revisionWatches{cache: c.TrackingCache, owner: cos}
+	var afterPhaseValidation func(context.Context, machinerytypes.Phase) error
+	if cos.Spec.LifecycleState != ocv1.ClusterObjectSetLifecycleStateArchived {
+		afterPhaseValidation = watches.ensurePhase
+	}
+	revisionEngine, err := c.RevisionEngineFactory.CreateRevisionEngine(ctx, cos, afterPhaseValidation)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("failed to create revision engine: %v", err)
 	}
@@ -231,7 +236,7 @@ func (c *ClusterObjectSetReconciler) reconcile(ctx context.Context, cos *ocv1.Cl
 		return ctrl.Result{}, fmt.Errorf("error ensuring teardown finalizer: %v", err)
 	}
 
-	if err := c.establishWatch(ctx, cos, revision); err != nil {
+	if err := watches.establish(ctx, c.Client.RESTMapper(), revision); err != nil {
 		if isMissingWatchAPI(err) {
 			markAsNotReady(cos, ocv1.ClusterObjectSetReasonPreconditionsNotMet,
 				fmt.Sprintf("Waiting for a required API before evaluating this revision: %v. Install or enable the API.", err))
@@ -246,7 +251,7 @@ func (c *ClusterObjectSetReconciler) reconcile(ctx context.Context, cos *ocv1.Cl
 			// Log detailed reconcile reports only in debug mode (V(1)) to reduce verbosity.
 			l.V(1).Info("reconcile report", "report", rres.String())
 		}
-		return ctrl.Result{}, fmt.Errorf("revision reconcile: %v", err)
+		return ctrl.Result{}, fmt.Errorf("revision reconcile: %w", err)
 	}
 
 	reconcileTime := metav1.NewTime(c.Clock.Now())
@@ -447,15 +452,63 @@ func (c *ClusterObjectSetReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Complete(c)
 }
 
-func (c *ClusterObjectSetReconciler) establishWatch(ctx context.Context, cos *ocv1.ClusterObjectSet, revision boxcutter.RevisionBuilder) error {
-	gvks := sets.New[schema.GroupVersionKind]()
+// revisionWatches tracks the complete set registered for a revision during one
+// reconciliation. Watch replaces the owner's set rather than adding to it.
+type revisionWatches struct {
+	cache      trackingCache
+	owner      *ocv1.ClusterObjectSet
+	registered sets.Set[schema.GroupVersionKind]
+}
+
+// establish defers unavailable kinds so Boxcutter can report them during phase
+// preflight, without blocking earlier phases that may install the API.
+func (w *revisionWatches) establish(ctx context.Context, mapper meta.RESTMapper, revision boxcutter.RevisionBuilder) error {
+	seen := sets.New[schema.GroupVersionKind]()
+	discoverable := sets.New[schema.GroupVersionKind]()
 	for _, phase := range revision.GetPhases() {
 		for _, obj := range phase.GetObjects() {
-			gvks.Insert(obj.GetObjectKind().GroupVersionKind())
+			gvk := obj.GetObjectKind().GroupVersionKind()
+			if seen.Has(gvk) {
+				continue
+			}
+			seen.Insert(gvk)
+			if _, err := mapper.RESTMapping(gvk.GroupKind(), gvk.Version); err != nil {
+				if isMissingWatchAPI(err) {
+					continue
+				}
+				return fmt.Errorf("discovering %s: %w", gvk, err)
+			}
+			discoverable.Insert(gvk)
 		}
 	}
+	return w.register(ctx, discoverable)
+}
 
-	return c.TrackingCache.Watch(ctx, cos, gvks)
+// ensurePhase runs after successful preflight but before Boxcutter reconciles
+// objects. An earlier phase may have made a deferred API discoverable.
+func (w *revisionWatches) ensurePhase(ctx context.Context, phase machinerytypes.Phase) error {
+	var expanded sets.Set[schema.GroupVersionKind]
+	for _, obj := range phase.GetObjects() {
+		gvk := obj.GetObjectKind().GroupVersionKind()
+		if !w.registered.Has(gvk) {
+			if expanded == nil {
+				expanded = w.registered.Clone()
+			}
+			expanded.Insert(gvk)
+		}
+	}
+	if expanded == nil {
+		return nil
+	}
+	return w.register(ctx, expanded)
+}
+
+func (w *revisionWatches) register(ctx context.Context, gvks sets.Set[schema.GroupVersionKind]) error {
+	if err := w.cache.Watch(ctx, w.owner, gvks); err != nil {
+		return err
+	}
+	w.registered = gvks
+	return nil
 }
 
 // isMissingWatchAPI reports whether all causes are REST mapping no-match

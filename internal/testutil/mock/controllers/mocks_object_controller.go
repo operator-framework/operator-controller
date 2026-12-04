@@ -109,16 +109,16 @@ func (m *MockRevisionEngineFactory) EXPECT() *MockRevisionEngineFactoryMockRecor
 }
 
 // CreateRevisionEngine mocks base method.
-func (m *MockRevisionEngineFactory) CreateRevisionEngine(ctx context.Context, rev *v1.ClusterObjectSet) (controllers.RevisionEngine, error) {
+func (m *MockRevisionEngineFactory) CreateRevisionEngine(ctx context.Context, rev *v1.ClusterObjectSet, afterPhaseValidation func(context.Context, types.Phase) error) (controllers.RevisionEngine, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CreateRevisionEngine", ctx, rev)
+	ret := m.ctrl.Call(m, "CreateRevisionEngine", ctx, rev, afterPhaseValidation)
 	ret0, _ := ret[0].(controllers.RevisionEngine)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // CreateRevisionEngine indicates an expected call of CreateRevisionEngine.
-func (mr *MockRevisionEngineFactoryMockRecorder) CreateRevisionEngine(ctx, rev any) *gomock.Call {
+func (mr *MockRevisionEngineFactoryMockRecorder) CreateRevisionEngine(ctx, rev, afterPhaseValidation any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateRevisionEngine", reflect.TypeOf((*MockRevisionEngineFactory)(nil).CreateRevisionEngine), ctx, rev)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateRevisionEngine", reflect.TypeOf((*MockRevisionEngineFactory)(nil).CreateRevisionEngine), ctx, rev, afterPhaseValidation)
 }

@@ -109,3 +109,117 @@ Feature: ClusterObjectSet preflight dry-run validation
       """
     And ClusterObjectSet "${COS_NAME}" reconciliation is triggered
     Then ClusterObjectSet "${COS_NAME}" reports Ready as True with Reason AllObjectsReady
+
+  Scenario: ClusterObjectSet installs a CRD before applying its custom resource in a later phase
+    Given resource "crd/demowidgets.${NAME}.preflight.example.com" is not found
+    When ClusterObjectSet is applied
+      """
+      apiVersion: olm.operatorframework.io/v1
+      kind: ClusterObjectSet
+      metadata:
+        name: ${COS_NAME}
+      spec:
+        lifecycleState: Active
+        collisionProtection: Prevent
+        group: ${NAME}
+        revision: 1
+        progressionProbes:
+        - selector:
+            type: GroupKind
+            groupKind:
+              group: apiextensions.k8s.io
+              kind: CustomResourceDefinition
+          assertions:
+          - type: ConditionEqual
+            conditionEqual:
+              type: Established
+              status: 'True'
+        phases:
+        - name: api
+          objects:
+          - type: InlineManifest
+            inlineManifest:
+              apiVersion: apiextensions.k8s.io/v1
+              kind: CustomResourceDefinition
+              metadata:
+                name: demowidgets.${NAME}.preflight.example.com
+              spec:
+                group: ${NAME}.preflight.example.com
+                names:
+                  kind: DemoWidget
+                  plural: demowidgets
+                scope: Cluster
+                versions:
+                - name: v1
+                  served: true
+                  storage: true
+                  schema:
+                    openAPIV3Schema:
+                      type: object
+        - name: resources
+          objects:
+          - type: InlineManifest
+            inlineManifest:
+              apiVersion: ${NAME}.preflight.example.com/v1
+              kind: DemoWidget
+              metadata:
+                name: demo
+      """
+    Then ClusterObjectSet "${COS_NAME}" reports Ready as True with Reason AllObjectsReady
+    And ClusterObjectSet "${COS_NAME}" reports phase "api" with status Ready
+    And ClusterObjectSet "${COS_NAME}" reports phase "resources" with status Ready
+    And ClusterObjectSet "${COS_NAME}" owns resource "demowidgets.${NAME}.preflight.example.com/demo"
+
+  Scenario: ClusterObjectSet reports the missing API on the phase and recovers when the CRD is installed externally
+    Given resource "crd/demowidgets.${NAME}.preflight.example.com" is not found
+    When ClusterObjectSet is applied
+      """
+      apiVersion: olm.operatorframework.io/v1
+      kind: ClusterObjectSet
+      metadata:
+        name: ${COS_NAME}
+      spec:
+        lifecycleState: Active
+        collisionProtection: Prevent
+        group: ${NAME}
+        revision: 1
+        phases:
+        - name: resources
+          objects:
+          - type: InlineManifest
+            inlineManifest:
+              apiVersion: ${NAME}.preflight.example.com/v1
+              kind: DemoWidget
+              metadata:
+                name: demo
+      """
+    Then ClusterObjectSet "${COS_NAME}" reports phase "resources" with status PreconditionsNotMet
+    And ClusterObjectSet "${COS_NAME}" reports Ready as False with Reason PreconditionsNotMet and Message includes:
+      """
+      Kind=DemoWidget
+      """
+    When resource is applied
+      """
+      apiVersion: apiextensions.k8s.io/v1
+      kind: CustomResourceDefinition
+      metadata:
+        name: demowidgets.${NAME}.preflight.example.com
+      spec:
+        group: ${NAME}.preflight.example.com
+        names:
+          kind: DemoWidget
+          plural: demowidgets
+        scope: Cluster
+        versions:
+        - name: v1
+          served: true
+          storage: true
+          schema:
+            openAPIV3Schema:
+              type: object
+      """
+    Then ClusterObjectSet "${COS_NAME}" reports Ready as True with Reason AllObjectsReady
+    And ClusterObjectSet "${COS_NAME}" reports phase "resources" with status Ready
+    And ClusterObjectSet "${COS_NAME}" owns resource "demowidgets.${NAME}.preflight.example.com/demo"
+    When resource "clusterobjectset/${COS_NAME}" is removed
+    Then ClusterObjectSet "${COS_NAME}" is eventually deleted

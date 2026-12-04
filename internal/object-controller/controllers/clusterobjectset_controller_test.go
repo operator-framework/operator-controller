@@ -953,7 +953,9 @@ func TestClusterObjectSetWatchSetup(t *testing.T) {
 			manifest := &cos.Spec.Phases[0].Objects[0].InlineManifest
 			manifest.SetGroupVersionKind(gvk)
 			manifest.SetName("demo-widget")
-			c := testutil.WithIndexes(t, fake.NewClientBuilder().WithScheme(scheme), controllers.SetupIndexes).
+			mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{gvk.GroupVersion()})
+			mapper.Add(gvk, meta.RESTScopeRoot)
+			c := testutil.WithIndexes(t, fake.NewClientBuilder().WithScheme(scheme).WithRESTMapper(mapper), controllers.SetupIndexes).
 				WithStatusSubresource(cos).WithObjects(ext, cos).Build()
 			key := client.ObjectKeyFromObject(cos)
 			ctrlMock := gomock.NewController(t)
@@ -1008,6 +1010,52 @@ func TestClusterObjectSetWatchSetup(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestClusterObjectSetDefersWatchesForMissingAPIs(t *testing.T) {
+	ctx := t.Context()
+	scheme := newScheme(t)
+	ext := newTestClusterExtension()
+	cos := newTestClusterObjectSet(t, "test-ext-1", ext, scheme)
+	cos.Spec.Phases[0].Objects[0].InlineManifest.SetName("known")
+	missing := schema.GroupVersionKind{Group: "preflight.demo.example.com", Version: "v1", Kind: "DemoWidget"}
+	cos.Spec.Phases[0].Objects = append(cos.Spec.Phases[0].Objects, ocv1.ClusterObjectSetObject{
+		Type: ocv1.ObjectTypeInlineManifest,
+		InlineManifest: unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "preflight.demo.example.com/v1", "kind": "DemoWidget", "metadata": map[string]any{"name": "missing"},
+		}},
+	})
+	known := corev1.SchemeGroupVersion.WithKind("ConfigMap")
+	mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{known.GroupVersion()})
+	mapper.Add(known, meta.RESTScopeNamespace)
+	c := testutil.WithIndexes(t, fake.NewClientBuilder().WithScheme(scheme).WithRESTMapper(mapper), controllers.SetupIndexes).
+		WithStatusSubresource(cos).WithObjects(ext, cos).Build()
+	key := client.ObjectKeyFromObject(cos)
+	mockCtrl := gomock.NewController(t)
+	cache := controllers.NewMockTrackingCache(mockCtrl)
+	watch := cache.EXPECT().Watch(gomock.Any(), gomock.Any(), sets.New(known)).Return(nil)
+	engine := newNoopMockRevisionEngine(mockCtrl)
+	engine.EXPECT().Reconcile(gomock.Any(), gomock.Any(), gomock.Any()).After(watch).Return(newMockRevisionResult(mockCtrl, revisionResultConfig{
+		phases: []machinery.PhaseResult{newMockPhaseResult(mockCtrl, phaseResultConfig{
+			name: "everything",
+			validationError: &validation.PhaseValidationError{PhaseName: "everything", Objects: []validation.ObjectValidationError{{
+				ObjectRef: machinerytypes.ObjectRef{GroupVersionKind: missing, ObjectKey: client.ObjectKey{Name: "missing"}},
+				Errors:    []error{&meta.NoKindMatchError{GroupKind: missing.GroupKind(), SearchedVersions: []string{missing.Version}}},
+			}}},
+		})},
+	}), nil)
+	r := &controllers.ClusterObjectSetReconciler{
+		Client: c, TrackingCache: cache,
+		RevisionEngineFactory: newMockRevisionEngineFactoryWithEngine(mockCtrl, engine, nil),
+	}
+	res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+	require.NoError(t, err)
+	require.Equal(t, 10*time.Second, res.RequeueAfter)
+	updated := &ocv1.ClusterObjectSet{}
+	require.NoError(t, c.Get(ctx, key, updated))
+	require.Len(t, updated.Status.ObservedPhases, 1)
+	require.Equal(t, ocv1.PhaseStatusPreconditionsNotMet, updated.Status.ObservedPhases[0].Status)
+	require.Contains(t, updated.Status.ObservedPhases[0].Message, `no matches for kind "DemoWidget"`)
 }
 
 func Test_ClusterObjectSetReconciler_Reconcile_VerifyReferencedSecrets(t *testing.T) {
@@ -1897,8 +1945,8 @@ func newMockRevisionEngineFactoryWithEngine(
 	createErr error,
 ) *mockcontrollers.MockRevisionEngineFactory {
 	m := mockcontrollers.NewMockRevisionEngineFactory(ctrl)
-	m.EXPECT().CreateRevisionEngine(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(ctx context.Context, rev *ocv1.ClusterObjectSet) (controllers.RevisionEngine, error) {
+	m.EXPECT().CreateRevisionEngine(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(ctx context.Context, rev *ocv1.ClusterObjectSet, afterPhaseValidation func(context.Context, machinerytypes.Phase) error) (controllers.RevisionEngine, error) {
 			if createErr != nil {
 				return nil, createErr
 			}

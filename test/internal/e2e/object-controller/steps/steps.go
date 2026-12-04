@@ -37,6 +37,8 @@ func RegisterSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" reconciliation is triggered$`, TriggerClusterObjectSetReconciliation)
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" keeps later phase resources absent for "([^"]+)":$`, ClusterObjectSetKeepsLaterPhaseResourcesAbsent)
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" has observed phase "([^"]+)" with a non-empty digest$`, ClusterObjectSetHasObservedPhase)
+	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" reports phase "([^"]+)" with status ([[:alnum:]]+)$`, ClusterObjectSetReportsPhaseStatus)
+	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" owns resource "([^"]+)"$`, ClusterObjectSetOwnsResource)
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" is archived$`, ClusterObjectSetIsArchived)
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" is eventually deleted$`, ClusterObjectSetIsEventuallyDeleted)
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" reports aggregate object counts: total=(\d+), present=(\d+), synced=(\d+), ready=(\d+)$`, ClusterObjectSetHasAggregateObjectCounts)
@@ -259,6 +261,52 @@ func ClusterObjectSetHasObservedPhase(ctx context.Context, cosName, phaseName st
 			}
 		}
 		return false
+	})
+	return nil
+}
+
+// ClusterObjectSetReportsPhaseStatus waits for the named phase to report the given status.
+func ClusterObjectSetReportsPhaseStatus(ctx context.Context, cosName, phaseName, status string) error {
+	sc := shared.Scenario(ctx)
+	cosName = shared.SubstituteScenarioVars(cosName, sc)
+	shared.WaitFor(ctx, func() bool {
+		out, err := shared.K8sClient(ctx, "get", "clusterobjectset", cosName, "-o", "json")
+		if err != nil {
+			return false
+		}
+		var cos ocv1.ClusterObjectSet
+		if err := json.Unmarshal([]byte(out), &cos); err != nil {
+			return false
+		}
+		for _, phase := range cos.Status.ObservedPhases {
+			if phase.Name == phaseName {
+				return phase.Status == ocv1.PhaseStatus(status)
+			}
+		}
+		return false
+	})
+	return nil
+}
+
+// ClusterObjectSetOwnsResource waits for a resource with the named COS as its controller owner.
+func ClusterObjectSetOwnsResource(ctx context.Context, cosName, resource string) error {
+	sc := shared.Scenario(ctx)
+	cosName = shared.SubstituteScenarioVars(cosName, sc)
+	kind, name, ok := strings.Cut(shared.SubstituteScenarioVars(resource, sc), "/")
+	if !ok {
+		return fmt.Errorf("resource %s is not in the format <kind>/<name>", resource)
+	}
+	shared.WaitFor(ctx, func() bool {
+		cos, err := shared.GetResource(ctx, "clusterobjectset", cosName, "")
+		if err != nil {
+			return false
+		}
+		obj, err := shared.GetResource(ctx, kind, name, sc.Namespace)
+		if err != nil {
+			return false
+		}
+		owner := metav1.GetControllerOf(obj)
+		return owner != nil && owner.Kind == ocv1.ClusterObjectSetKind && owner.UID == cos.GetUID()
 	})
 	return nil
 }
