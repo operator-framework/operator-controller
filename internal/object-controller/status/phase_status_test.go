@@ -10,8 +10,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"pkg.package-operator.run/boxcutter"
 	"pkg.package-operator.run/boxcutter/machinery"
 	boxcuttertypes "pkg.package-operator.run/boxcutter/machinery/types"
+	"pkg.package-operator.run/boxcutter/validation"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	ocv1 "github.com/operator-framework/operator-controller/api/v1"
 )
@@ -56,6 +59,75 @@ func failingProbe(msgs ...string) func(*ocv1.ObjectStatus) {
 
 func unknownProbe(o *ocv1.ObjectStatus) {
 	o.ProbeResults = append(o.ProbeResults, ocv1.ObjectProbeResult{Type: boxcuttertypes.ProgressProbeType, Status: ocv1.ObjectProbeResultStatusUnknown})
+}
+
+func TestUpdateObservedPhasesForReconcile_RevisionValidation(t *testing.T) {
+	object := testConfigMap("demo")
+	revision := boxcutter.NewRevision("demo-1", 1, []boxcutter.Phase{
+		boxcutter.NewPhase("first", []client.Object{object}),
+		boxcutter.NewPhase("unaffected", []client.Object{testConfigMap("other")}),
+		boxcutter.NewPhase("second", []client.Object{object.DeepCopy()}),
+	})
+	var duplicateErr *validation.RevisionValidationError
+	require.ErrorAs(t, validation.NewRevisionValidator().Validate(t.Context(), revision), &duplicateErr)
+	duplicate := cmEntry("demo", func(entry *ocv1.ObjectStatus) {
+		entry.ValidationErrors = []string{"duplicate object found in phases: first, second"}
+	})
+	now := metav1.Now()
+	for _, tc := range []struct {
+		name           string
+		validationErr  *validation.RevisionValidationError
+		invalidPhases  map[string][]ocv1.ObjectStatus
+		wantMessage    string
+		wantPhaseError string
+	}{
+		{
+			name:          "duplicate object invalidates both phases before either runs",
+			validationErr: duplicateErr,
+			invalidPhases: map[string][]ocv1.ObjectStatus{"first": {duplicate}, "second": {duplicate}},
+			wantMessage:   `A preflight check rejected phase "first": ConfigMap ns/demo: duplicate object found in phases: first, second.`,
+		},
+		{
+			name: "phase-only static error is reported without object details",
+			validationErr: &validation.RevisionValidationError{Phases: []validation.PhaseValidationError{
+				{PhaseName: "second", PhaseError: fmt.Errorf("bad phase")},
+			}},
+			invalidPhases:  map[string][]ocv1.ObjectStatus{"second": nil},
+			wantMessage:    `A preflight check rejected phase "second": bad phase.`,
+			wantPhaseError: "bad phase",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			objSet := &ocv1.ClusterObjectSet{}
+			objSet.Status.ObservedPhases = []ocv1.ObservedPhase{
+				{Name: "first", Status: ocv1.PhaseStatusUnknown, Digest: "first-digest"},
+				{Name: "unaffected", Status: ocv1.PhaseStatusUnknown, Digest: "unaffected-digest"},
+				{Name: "second", Status: ocv1.PhaseStatusUnknown, Digest: "second-digest"},
+			}
+			objSet.Status.ObjectCounts = zeroObjectCounts()
+			*objSet.Status.ObjectCounts.Total = 3
+			before := objSet.DeepCopy()
+			UpdateObservedPhasesForReconcile(objSet, &fakeRevisionResult{validationError: tc.validationErr}, now)
+
+			require.Equal(t, before.Status.ObjectCounts, objSet.Status.ObjectCounts)
+			require.Len(t, objSet.Status.ObservedPhases, len(before.Status.ObservedPhases))
+			for i, phase := range objSet.Status.ObservedPhases {
+				prior := before.Status.ObservedPhases[i]
+				require.Equal(t, prior.Name, phase.Name)
+				if details, invalid := tc.invalidPhases[phase.Name]; invalid {
+					require.Equal(t, prior.Digest, phase.Digest)
+					require.Equal(t, ocv1.PhaseStatusInvalidSpecification, phase.Status)
+					require.Equal(t, now, phase.LastTransitionTime)
+					require.Equal(t, details, phase.ObjectDetails)
+					require.Contains(t, phase.Message, tc.wantPhaseError)
+				} else {
+					require.Equal(t, prior, phase)
+				}
+			}
+			require.Equal(t, ReadyOutcome{Reason: ocv1.ClusterObjectSetReasonInvalidSpecification, Message: tc.wantMessage, Retry: true},
+				DeriveReadyCondition(objSet.Status.ObservedPhases))
+		})
+	}
 }
 
 func TestUpdateObservedPhasesForReconcile_StatusAndDetails(t *testing.T) {

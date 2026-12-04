@@ -46,7 +46,18 @@ func UpdateObservedPhasesForReconcile(objSet *ocv1.ClusterObjectSet, rres machin
 	if objSet == nil || rres == nil {
 		return
 	}
-	if rres.GetValidationError() != nil {
+	if validationErr := rres.GetValidationError(); validationErr != nil {
+		// Static revision validation runs before any phase executes. Its failures
+		// are actionable regardless of phase order and do not observe object counts.
+		for _, phaseErr := range validationErr.Phases {
+			details, message := phaseValidationDetails(&phaseErr)
+			updateObservedPhaseStatus(objSet, ocv1.ObservedPhase{
+				Name:          phaseErr.PhaseName,
+				Status:        ocv1.PhaseStatusInvalidSpecification,
+				Message:       message,
+				ObjectDetails: details,
+			}, now)
+		}
 		return
 	}
 

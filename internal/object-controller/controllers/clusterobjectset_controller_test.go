@@ -773,6 +773,7 @@ func Test_ClusterObjectSetReconciler_Reconcile_ValidationError_Retries(t *testin
 		name           string
 		revisionResult machinery.RevisionResult
 		wantReason     string
+		wantMessage    string
 	}{
 		{
 			name: "retries on revision result validation error",
@@ -807,7 +808,8 @@ func Test_ClusterObjectSetReconciler_Reconcile_ValidationError_Retries(t *testin
 					},
 				},
 			}),
-			wantReason: ocv1.ClusterObjectSetReasonPreconditionsNotMet,
+			wantReason:  ocv1.ClusterObjectSetReasonInvalidSpecification,
+			wantMessage: `A preflight check rejected phase "everything": ConfigMap my-namespace/my-configmap: is not a config.`,
 		},
 		{
 			name: "retries on recoverable phase validation error",
@@ -906,6 +908,9 @@ func Test_ClusterObjectSetReconciler_Reconcile_ValidationError_Retries(t *testin
 			require.NotNil(t, cond)
 			require.Equal(t, metav1.ConditionFalse, cond.Status)
 			require.Equal(t, tc.wantReason, cond.Reason)
+			if tc.wantMessage != "" {
+				require.Equal(t, tc.wantMessage, cond.Message)
+			}
 		})
 	}
 }

@@ -248,13 +248,10 @@ func (c *ClusterObjectSetReconciler) reconcile(ctx context.Context, cos *ocv1.Cl
 	// TODO: refactor and move condition setting operations into status pkg
 	status.UpdateObservedPhasesForReconcile(cos, rres, reconcileTime)
 
-	// Report revision-level preflight validation failures and re-check on a flat timer:
-	// the dry-run can be rejected for reasons that clear without a spec change (e.g. RBAC
-	// or a dependency CRD still propagating), and those inputs are not watched.
+	// Keep the full static validation report in the logs. Ready uses the
+	// affected phase statuses rather than the aggregate error text.
 	if verr := rres.GetValidationError(); verr != nil {
-		l.Error(fmt.Errorf("%w", verr), "preflight validation failed, retrying after 10s")
-		markAsNotReady(cos, ocv1.ClusterObjectSetReasonPreconditionsNotMet, fmt.Sprintf("A preflight check rejected the revision: %v.", verr))
-		return ctrl.Result{RequeueAfter: validationRetryInterval}, nil
+		l.Error(verr, "static revision validation failed")
 	}
 
 	// The Ready condition is derived from the phase statuses computed above. See

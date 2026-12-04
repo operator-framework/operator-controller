@@ -16,9 +16,9 @@ type ReadyOutcome struct {
 	Reason string
 	// Message is the human-readable condition message.
 	Message string
-	// Retry reports that the outcome depends on inputs that are not watched
-	// (preflight checks and collisions), so reconciliation should be retried
-	// periodically.
+	// Retry requests periodic reconciliation for preflight failures and collisions.
+	// Recoverable failures can clear without a watch event; static validation
+	// failures retain the same retry policy.
 	Retry bool
 }
 

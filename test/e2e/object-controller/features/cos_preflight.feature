@@ -1,5 +1,5 @@
 @ObjectController @ClusterObjectSet
-Feature: ClusterObjectSet preflight dry-run validation
+Feature: ClusterObjectSet preflight validation
 
   As an OLM user applying a ClusterObjectSet directly, I want the revision to be
   rejected with an actionable condition when one of its objects would be rejected
@@ -80,6 +80,68 @@ Feature: ClusterObjectSet preflight dry-run validation
     """
       Pod "bad-pod" is invalid: spec.containers: Required value
     """
+
+  Scenario: A deployment reports a ConfigMap declared in two phases as an invalid revision
+    Given namespace "${TEST_NAMESPACE}" is available
+    When resource is applied
+      """
+      apiVersion: olm.operatorframework.io/v1
+      kind: ClusterObjectDeployment
+      metadata:
+        name: ${NAME}
+      spec:
+        template:
+          spec:
+            collisionProtection: Prevent
+            phases:
+            - name: first
+              objects:
+              - type: InlineManifest
+                inlineManifest:
+                  apiVersion: v1
+                  kind: ConfigMap
+                  metadata:
+                    name: duplicate
+                    namespace: ${TEST_NAMESPACE}
+            - name: second
+              objects:
+              - type: InlineManifest
+                inlineManifest:
+                  apiVersion: v1
+                  kind: ConfigMap
+                  metadata:
+                    name: duplicate
+                    namespace: ${TEST_NAMESPACE}
+            - name: unaffected
+              objects:
+              - type: InlineManifest
+                inlineManifest:
+                  apiVersion: v1
+                  kind: ConfigMap
+                  metadata:
+                    name: unaffected
+                    namespace: ${TEST_NAMESPACE}
+      """
+    Then ClusterObjectSet "${NAME}-1" reports Ready as False with Reason InvalidSpecification and Message:
+    """
+      A preflight check rejected phase "first": ConfigMap ${TEST_NAMESPACE}/duplicate: duplicate object found in phases: first, second.
+    """
+    And ClusterObjectSet "${NAME}-1" reports phase "first" with status InvalidSpecification
+    And ClusterObjectSet "${NAME}-1" reports phase "second" with status InvalidSpecification
+    And ClusterObjectSet "${NAME}-1" reports phase "first" object v1 ConfigMap ${TEST_NAMESPACE}/duplicate with validation error:
+    """
+      duplicate object found in phases: first, second
+    """
+    And ClusterObjectSet "${NAME}-1" reports phase "second" object v1 ConfigMap ${TEST_NAMESPACE}/duplicate with validation error:
+    """
+      duplicate object found in phases: first, second
+    """
+    And ClusterObjectSet "${NAME}-1" reports phase "unaffected" with status Unknown
+    And ClusterObjectDeployment "${NAME}" reports Progressing as False with Reason RevisionInvalidSpecification and Message includes:
+    """
+      latest revision "${NAME}-1" has an invalid specification; inspect the ClusterObjectSet for details
+    """
+    And resource "configmap/duplicate" is not found
 
   Scenario: ClusterObjectSet recovers once a missing target namespace is created
     When ClusterObjectSet is applied
