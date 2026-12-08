@@ -399,6 +399,78 @@ func Test_BundleCSVPermissionsGenerator_Succeeds(t *testing.T) {
 		return base
 	}
 
+	permissionRole := func(name, namespace string, rules []rbacv1.PolicyRule) *rbacv1.Role {
+		return &rbacv1.Role{
+			TypeMeta: metav1.TypeMeta{
+				Kind:       "Role",
+				APIVersion: rbacv1.SchemeGroupVersion.String(),
+			},
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: namespace,
+				Name:      name,
+			},
+			Rules: rules,
+		}
+	}
+	permissionRoleBinding := func(name, namespace, saName string) *rbacv1.RoleBinding {
+		return &rbacv1.RoleBinding{
+			TypeMeta: metav1.TypeMeta{
+				Kind:       "RoleBinding",
+				APIVersion: rbacv1.SchemeGroupVersion.String(),
+			},
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: namespace,
+				Name:      name,
+			},
+			Subjects: []rbacv1.Subject{
+				{
+					Kind:      "ServiceAccount",
+					APIGroup:  "",
+					Name:      saName,
+					Namespace: "install-namespace",
+				},
+			},
+			RoleRef: rbacv1.RoleRef{
+				APIGroup: "rbac.authorization.k8s.io",
+				Kind:     "Role",
+				Name:     name,
+			},
+		}
+	}
+
+	singleSARules := []rbacv1.PolicyRule{
+		{
+			APIGroups: []string{""},
+			Resources: []string{"namespaces"},
+			Verbs:     []string{"get", "list", "watch"},
+		}, {
+			APIGroups: []string{"appsv1"},
+			Resources: []string{"deployments"},
+			Verbs:     []string{"create"},
+		},
+	}
+	serviceAccountOneRules := []rbacv1.PolicyRule{
+		{
+			APIGroups: []string{""},
+			Resources: []string{"namespaces"},
+			Verbs:     []string{"get", "list", "watch"},
+		},
+	}
+	serviceAccountTwoRules := []rbacv1.PolicyRule{
+		{
+			APIGroups: []string{"appsv1"},
+			Resources: []string{"deployments"},
+			Verbs:     []string{"create"},
+		},
+	}
+	defaultSARules := []rbacv1.PolicyRule{
+		{
+			APIGroups: []string{""},
+			Resources: []string{"namespaces"},
+			Verbs:     []string{"get", "list", "watch"},
+		},
+	}
+
 	for _, tc := range []struct {
 		name              string
 		opts              render.Options
@@ -431,7 +503,7 @@ func Test_BundleCSVPermissionsGenerator_Succeeds(t *testing.T) {
 			expectedResources: nil,
 		},
 		{
-			name: "generates role and rolebinding for permission service-account when in Single/OwnNamespace mode (target namespace contains a single namespace)",
+			name: "generates role and rolebinding in watch and install namespaces when install namespace differs from target",
 			opts: render.Options{
 				InstallNamespace:    "install-namespace",
 				TargetNamespaces:    []string{"watch-namespace"},
@@ -443,69 +515,19 @@ func Test_BundleCSVPermissionsGenerator_Succeeds(t *testing.T) {
 					WithPermissions(
 						v1alpha1.StrategyDeploymentPermissions{
 							ServiceAccountName: "service-account-one",
-							Rules: []rbacv1.PolicyRule{
-								{
-									APIGroups: []string{""},
-									Resources: []string{"namespaces"},
-									Verbs:     []string{"get", "list", "watch"},
-								}, {
-									APIGroups: []string{"appsv1"},
-									Resources: []string{"deployments"},
-									Verbs:     []string{"create"},
-								},
-							},
+							Rules:              singleSARules,
 						},
 					).Build(),
 			},
 			expectedResources: []client.Object{
-				&rbacv1.Role{
-					TypeMeta: metav1.TypeMeta{
-						Kind:       "Role",
-						APIVersion: rbacv1.SchemeGroupVersion.String(),
-					},
-					ObjectMeta: metav1.ObjectMeta{
-						Namespace: "watch-namespace",
-						Name:      "csv-service-account-one",
-					},
-					Rules: []rbacv1.PolicyRule{
-						{
-							APIGroups: []string{""},
-							Resources: []string{"namespaces"},
-							Verbs:     []string{"get", "list", "watch"},
-						}, {
-							APIGroups: []string{"appsv1"},
-							Resources: []string{"deployments"},
-							Verbs:     []string{"create"},
-						},
-					},
-				},
-				&rbacv1.RoleBinding{
-					TypeMeta: metav1.TypeMeta{
-						Kind:       "RoleBinding",
-						APIVersion: rbacv1.SchemeGroupVersion.String(),
-					},
-					ObjectMeta: metav1.ObjectMeta{
-						Namespace: "watch-namespace",
-						Name:      "csv-service-account-one",
-					},
-					Subjects: []rbacv1.Subject{
-						{
-							Kind:      "ServiceAccount",
-							APIGroup:  "",
-							Name:      "service-account-one",
-							Namespace: "install-namespace",
-						},
-					},
-					RoleRef: rbacv1.RoleRef{
-						APIGroup: "rbac.authorization.k8s.io",
-						Kind:     "Role",
-						Name:     "csv-service-account-one",
-					},
-				},
+				permissionRole("csv-service-account-one", "watch-namespace", singleSARules),
+				permissionRoleBinding("csv-service-account-one", "watch-namespace", "service-account-one"),
+				permissionRole("csv-service-account-one", "install-namespace", singleSARules),
+				permissionRoleBinding("csv-service-account-one", "install-namespace", "service-account-one"),
 			},
 		},
 		{
-			name: "generates role and rolebinding for permission service-account for each target namespace when in MultiNamespace install mode (target namespace contains multiple namespaces)",
+			name: "generates role and rolebinding for each target namespace and the install namespace in MultiNamespace mode",
 			opts: render.Options{
 				InstallNamespace:    "install-namespace",
 				TargetNamespaces:    []string{"watch-namespace", "watch-namespace-two"},
@@ -517,109 +539,39 @@ func Test_BundleCSVPermissionsGenerator_Succeeds(t *testing.T) {
 					WithPermissions(
 						v1alpha1.StrategyDeploymentPermissions{
 							ServiceAccountName: "service-account-one",
-							Rules: []rbacv1.PolicyRule{
-								{
-									APIGroups: []string{""},
-									Resources: []string{"namespaces"},
-									Verbs:     []string{"get", "list", "watch"},
-								}, {
-									APIGroups: []string{"appsv1"},
-									Resources: []string{"deployments"},
-									Verbs:     []string{"create"},
-								},
-							},
+							Rules:              singleSARules,
 						},
 					).Build(),
 			},
 			expectedResources: []client.Object{
-				&rbacv1.Role{
-					TypeMeta: metav1.TypeMeta{
-						Kind:       "Role",
-						APIVersion: rbacv1.SchemeGroupVersion.String(),
-					},
-					ObjectMeta: metav1.ObjectMeta{
-						Namespace: "watch-namespace",
-						Name:      "csv-service-account-one",
-					},
-					Rules: []rbacv1.PolicyRule{
-						{
-							APIGroups: []string{""},
-							Resources: []string{"namespaces"},
-							Verbs:     []string{"get", "list", "watch"},
-						}, {
-							APIGroups: []string{"appsv1"},
-							Resources: []string{"deployments"},
-							Verbs:     []string{"create"},
+				permissionRole("csv-service-account-one", "watch-namespace", singleSARules),
+				permissionRoleBinding("csv-service-account-one", "watch-namespace", "service-account-one"),
+				permissionRole("csv-service-account-one", "watch-namespace-two", singleSARules),
+				permissionRoleBinding("csv-service-account-one", "watch-namespace-two", "service-account-one"),
+				permissionRole("csv-service-account-one", "install-namespace", singleSARules),
+				permissionRoleBinding("csv-service-account-one", "install-namespace", "service-account-one"),
+			},
+		},
+		{
+			name: "does not duplicate role and rolebinding when install namespace is already a target namespace",
+			opts: render.Options{
+				InstallNamespace:    "install-namespace",
+				TargetNamespaces:    []string{"install-namespace"},
+				UniqueNameGenerator: fakeUniqueNameGenerator,
+			},
+			bundle: &bundle.RegistryV1{
+				CSV: csv.Builder().
+					WithName("csv").
+					WithPermissions(
+						v1alpha1.StrategyDeploymentPermissions{
+							ServiceAccountName: "service-account-one",
+							Rules:              singleSARules,
 						},
-					},
-				},
-				&rbacv1.RoleBinding{
-					TypeMeta: metav1.TypeMeta{
-						Kind:       "RoleBinding",
-						APIVersion: rbacv1.SchemeGroupVersion.String(),
-					},
-					ObjectMeta: metav1.ObjectMeta{
-						Namespace: "watch-namespace",
-						Name:      "csv-service-account-one",
-					},
-					Subjects: []rbacv1.Subject{
-						{
-							Kind:      "ServiceAccount",
-							APIGroup:  "",
-							Name:      "service-account-one",
-							Namespace: "install-namespace",
-						},
-					},
-					RoleRef: rbacv1.RoleRef{
-						APIGroup: "rbac.authorization.k8s.io",
-						Kind:     "Role",
-						Name:     "csv-service-account-one",
-					},
-				},
-				&rbacv1.Role{
-					TypeMeta: metav1.TypeMeta{
-						Kind:       "Role",
-						APIVersion: rbacv1.SchemeGroupVersion.String(),
-					},
-					ObjectMeta: metav1.ObjectMeta{
-						Namespace: "watch-namespace-two",
-						Name:      "csv-service-account-one",
-					},
-					Rules: []rbacv1.PolicyRule{
-						{
-							APIGroups: []string{""},
-							Resources: []string{"namespaces"},
-							Verbs:     []string{"get", "list", "watch"},
-						}, {
-							APIGroups: []string{"appsv1"},
-							Resources: []string{"deployments"},
-							Verbs:     []string{"create"},
-						},
-					},
-				},
-				&rbacv1.RoleBinding{
-					TypeMeta: metav1.TypeMeta{
-						Kind:       "RoleBinding",
-						APIVersion: rbacv1.SchemeGroupVersion.String(),
-					},
-					ObjectMeta: metav1.ObjectMeta{
-						Namespace: "watch-namespace-two",
-						Name:      "csv-service-account-one",
-					},
-					Subjects: []rbacv1.Subject{
-						{
-							Kind:      "ServiceAccount",
-							APIGroup:  "",
-							Name:      "service-account-one",
-							Namespace: "install-namespace",
-						},
-					},
-					RoleRef: rbacv1.RoleRef{
-						APIGroup: "rbac.authorization.k8s.io",
-						Kind:     "Role",
-						Name:     "csv-service-account-one",
-					},
-				},
+					).Build(),
+			},
+			expectedResources: []client.Object{
+				permissionRole("csv-service-account-one", "install-namespace", singleSARules),
+				permissionRoleBinding("csv-service-account-one", "install-namespace", "service-account-one"),
 			},
 		},
 		{
@@ -635,107 +587,23 @@ func Test_BundleCSVPermissionsGenerator_Succeeds(t *testing.T) {
 					WithPermissions(
 						v1alpha1.StrategyDeploymentPermissions{
 							ServiceAccountName: "service-account-one",
-							Rules: []rbacv1.PolicyRule{
-								{
-									APIGroups: []string{""},
-									Resources: []string{"namespaces"},
-									Verbs:     []string{"get", "list", "watch"},
-								},
-							},
+							Rules:              serviceAccountOneRules,
 						},
 						v1alpha1.StrategyDeploymentPermissions{
 							ServiceAccountName: "service-account-two",
-							Rules: []rbacv1.PolicyRule{
-								{
-									APIGroups: []string{"appsv1"},
-									Resources: []string{"deployments"},
-									Verbs:     []string{"create"},
-								},
-							},
+							Rules:              serviceAccountTwoRules,
 						},
 					).Build(),
 			},
 			expectedResources: []client.Object{
-				&rbacv1.Role{
-					TypeMeta: metav1.TypeMeta{
-						Kind:       "Role",
-						APIVersion: rbacv1.SchemeGroupVersion.String(),
-					},
-					ObjectMeta: metav1.ObjectMeta{
-						Namespace: "watch-namespace",
-						Name:      "csv-service-account-one",
-					},
-					Rules: []rbacv1.PolicyRule{
-						{
-							APIGroups: []string{""},
-							Resources: []string{"namespaces"},
-							Verbs:     []string{"get", "list", "watch"},
-						},
-					},
-				},
-				&rbacv1.RoleBinding{
-					TypeMeta: metav1.TypeMeta{
-						Kind:       "RoleBinding",
-						APIVersion: rbacv1.SchemeGroupVersion.String(),
-					},
-					ObjectMeta: metav1.ObjectMeta{
-						Namespace: "watch-namespace",
-						Name:      "csv-service-account-one",
-					},
-					Subjects: []rbacv1.Subject{
-						{
-							Kind:      "ServiceAccount",
-							APIGroup:  "",
-							Name:      "service-account-one",
-							Namespace: "install-namespace",
-						},
-					},
-					RoleRef: rbacv1.RoleRef{
-						APIGroup: "rbac.authorization.k8s.io",
-						Kind:     "Role",
-						Name:     "csv-service-account-one",
-					},
-				},
-				&rbacv1.Role{
-					TypeMeta: metav1.TypeMeta{
-						Kind:       "Role",
-						APIVersion: rbacv1.SchemeGroupVersion.String(),
-					},
-					ObjectMeta: metav1.ObjectMeta{
-						Namespace: "watch-namespace",
-						Name:      "csv-service-account-two",
-					},
-					Rules: []rbacv1.PolicyRule{
-						{
-							APIGroups: []string{"appsv1"},
-							Resources: []string{"deployments"},
-							Verbs:     []string{"create"},
-						},
-					},
-				},
-				&rbacv1.RoleBinding{
-					TypeMeta: metav1.TypeMeta{
-						Kind:       "RoleBinding",
-						APIVersion: rbacv1.SchemeGroupVersion.String(),
-					},
-					ObjectMeta: metav1.ObjectMeta{
-						Namespace: "watch-namespace",
-						Name:      "csv-service-account-two",
-					},
-					Subjects: []rbacv1.Subject{
-						{
-							Kind:      "ServiceAccount",
-							APIGroup:  "",
-							Name:      "service-account-two",
-							Namespace: "install-namespace",
-						},
-					},
-					RoleRef: rbacv1.RoleRef{
-						APIGroup: "rbac.authorization.k8s.io",
-						Kind:     "Role",
-						Name:     "csv-service-account-two",
-					},
-				},
+				permissionRole("csv-service-account-one", "watch-namespace", serviceAccountOneRules),
+				permissionRoleBinding("csv-service-account-one", "watch-namespace", "service-account-one"),
+				permissionRole("csv-service-account-two", "watch-namespace", serviceAccountTwoRules),
+				permissionRoleBinding("csv-service-account-two", "watch-namespace", "service-account-two"),
+				permissionRole("csv-service-account-one", "install-namespace", serviceAccountOneRules),
+				permissionRoleBinding("csv-service-account-one", "install-namespace", "service-account-one"),
+				permissionRole("csv-service-account-two", "install-namespace", serviceAccountTwoRules),
+				permissionRoleBinding("csv-service-account-two", "install-namespace", "service-account-two"),
 			},
 		},
 		{
@@ -751,57 +619,15 @@ func Test_BundleCSVPermissionsGenerator_Succeeds(t *testing.T) {
 					WithPermissions(
 						v1alpha1.StrategyDeploymentPermissions{
 							ServiceAccountName: "",
-							Rules: []rbacv1.PolicyRule{
-								{
-									APIGroups: []string{""},
-									Resources: []string{"namespaces"},
-									Verbs:     []string{"get", "list", "watch"},
-								},
-							},
+							Rules:              defaultSARules,
 						},
 					).Build(),
 			},
 			expectedResources: []client.Object{
-				&rbacv1.Role{
-					TypeMeta: metav1.TypeMeta{
-						Kind:       "Role",
-						APIVersion: rbacv1.SchemeGroupVersion.String(),
-					},
-					ObjectMeta: metav1.ObjectMeta{
-						Namespace: "watch-namespace",
-						Name:      "csv-default",
-					},
-					Rules: []rbacv1.PolicyRule{
-						{
-							APIGroups: []string{""},
-							Resources: []string{"namespaces"},
-							Verbs:     []string{"get", "list", "watch"},
-						},
-					},
-				},
-				&rbacv1.RoleBinding{
-					TypeMeta: metav1.TypeMeta{
-						Kind:       "RoleBinding",
-						APIVersion: rbacv1.SchemeGroupVersion.String(),
-					},
-					ObjectMeta: metav1.ObjectMeta{
-						Namespace: "watch-namespace",
-						Name:      "csv-default",
-					},
-					Subjects: []rbacv1.Subject{
-						{
-							Kind:      "ServiceAccount",
-							APIGroup:  "",
-							Name:      "default",
-							Namespace: "install-namespace",
-						},
-					},
-					RoleRef: rbacv1.RoleRef{
-						APIGroup: "rbac.authorization.k8s.io",
-						Kind:     "Role",
-						Name:     "csv-default",
-					},
-				},
+				permissionRole("csv-default", "watch-namespace", defaultSARules),
+				permissionRoleBinding("csv-default", "watch-namespace", "default"),
+				permissionRole("csv-default", "install-namespace", defaultSARules),
+				permissionRoleBinding("csv-default", "install-namespace", "default"),
 			},
 		},
 	} {

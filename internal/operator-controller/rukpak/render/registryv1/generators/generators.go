@@ -136,8 +136,9 @@ func BundleCSVDeploymentGenerator(rv1 *bundle.RegistryV1, opts render.Options) (
 }
 
 // BundleCSVPermissionsGenerator generates the Roles and RoleBindings based on bundle's cluster service version
-// permission spec. If the bundle is being installed in AllNamespaces mode (opts.TargetNamespaces = [”])
-// no resources will be generated as these permissions will be promoted to ClusterRole/Binding(s)
+// permission spec for each target namespace and, when distinct, the install namespace. If the bundle is being
+// installed in AllNamespaces mode (opts.TargetNamespaces = [”]) no resources will be generated as these
+// permissions will be promoted to ClusterRole/Binding(s).
 func BundleCSVPermissionsGenerator(rv1 *bundle.RegistryV1, opts render.Options) ([]client.Object, error) {
 	if rv1 == nil {
 		return nil, fmt.Errorf("bundle cannot be nil")
@@ -150,8 +151,16 @@ func BundleCSVPermissionsGenerator(rv1 *bundle.RegistryV1, opts render.Options) 
 
 	permissions := rv1.CSV.Spec.InstallStrategy.StrategySpec.Permissions
 
-	objs := make([]client.Object, 0, 2*len(opts.TargetNamespaces)*len(permissions))
-	for _, ns := range opts.TargetNamespaces {
+	// Create namespaced RBAC in every target/watch namespace and also in the install
+	// namespace when it is not already a target. Keep opts.TargetNamespaces unchanged:
+	// other rendering code uses it to annotate which namespaces the operator watches.
+	namespaces := append([]string(nil), opts.TargetNamespaces...)
+	if opts.InstallNamespace != "" && !slices.Contains(namespaces, opts.InstallNamespace) {
+		namespaces = append(namespaces, opts.InstallNamespace)
+	}
+
+	objs := make([]client.Object, 0, 2*len(namespaces)*len(permissions))
+	for _, ns := range namespaces {
 		for _, permission := range permissions {
 			saName := saNameOrDefault(permission.ServiceAccountName)
 			name := opts.UniqueNameGenerator(fmt.Sprintf("%s-%s", rv1.CSV.Name, saName), permission)
