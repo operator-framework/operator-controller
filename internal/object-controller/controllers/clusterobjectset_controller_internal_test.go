@@ -527,3 +527,70 @@ func TestVerifyReferencedSecretsImmutable(t *testing.T) {
 		assert.Equal(t, int32(1), secretGetCount.Load(), "secret should be fetched only once despite multiple references")
 	})
 }
+
+func Test_buildProgressionProbes(t *testing.T) {
+	groupKindSelector := ocv1.ObjectSelector{
+		Type:      ocv1.SelectorTypeGroupKind,
+		GroupKind: metav1.GroupKind{Kind: "ConfigMap"},
+	}
+
+	for _, tc := range []struct {
+		name            string
+		probes          []ocv1.ProgressionProbe
+		wantProbeCount  int
+		wantConfigError bool
+	}{
+		{
+			name:           "no progression probes yields an empty, non-error set",
+			probes:         nil,
+			wantProbeCount: 0,
+		},
+		{
+			name: "a valid CEL assertion builds a probe",
+			probes: []ocv1.ProgressionProbe{{
+				Selector: groupKindSelector,
+				Assertions: []ocv1.Assertion{{
+					Type: ocv1.ProbeTypeCEL,
+					CEL:  ocv1.ProbeCELSpec{Rule: "self.metadata.name == 'foo'", Message: "name must be foo"},
+				}},
+			}},
+			wantProbeCount: 1,
+		},
+		{
+			name: "a CEL rule that fails to compile is a config error",
+			probes: []ocv1.ProgressionProbe{{
+				Selector: groupKindSelector,
+				Assertions: []ocv1.Assertion{{
+					Type: ocv1.ProbeTypeCEL,
+					CEL:  ocv1.ProbeCELSpec{Rule: "self.metadata.name ==", Message: "broken"},
+				}},
+			}},
+			wantConfigError: true,
+		},
+		{
+			name: "a non-boolean CEL rule is a config error",
+			probes: []ocv1.ProgressionProbe{{
+				Selector: groupKindSelector,
+				Assertions: []ocv1.Assertion{{
+					Type: ocv1.ProbeTypeCEL,
+					CEL:  ocv1.ProbeCELSpec{Rule: "self.metadata.name", Message: "not a bool"},
+				}},
+			}},
+			wantConfigError: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			probes, err := buildProgressionProbes(tc.probes)
+
+			if tc.wantConfigError {
+				var cfgErr *configValidationError
+				require.ErrorAs(t, err, &cfgErr, "a bad probe spec must surface as a configValidationError")
+				require.Nil(t, probes)
+				return
+			}
+
+			require.NoError(t, err)
+			require.Len(t, probes, tc.wantProbeCount)
+		})
+	}
+}

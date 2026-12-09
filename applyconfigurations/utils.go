@@ -104,6 +104,8 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &apiv1.ObservedPhaseApplyConfiguration{}
 	case v1.SchemeGroupVersion.WithKind("PreflightConfig"):
 		return &apiv1.PreflightConfigApplyConfiguration{}
+	case v1.SchemeGroupVersion.WithKind("ProbeCELSpec"):
+		return &apiv1.ProbeCELSpecApplyConfiguration{}
 	case v1.SchemeGroupVersion.WithKind("ProgressionProbe"):
 		return &apiv1.ProgressionProbeApplyConfiguration{}
 	case v1.SchemeGroupVersion.WithKind("ResolvedCatalogSource"):

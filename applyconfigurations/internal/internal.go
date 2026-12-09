@@ -42,6 +42,9 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.operator-framework.operator-controller.api.v1.Assertion
   map:
     fields:
+    - name: cel
+      type:
+        namedType: com.github.operator-framework.operator-controller.api.v1.ProbeCELSpec
     - name: conditionEqual
       type:
         namedType: com.github.operator-framework.operator-controller.api.v1.ConditionEqualProbe
@@ -548,6 +551,15 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: crdUpgradeSafety
       type:
         namedType: com.github.operator-framework.operator-controller.api.v1.CRDUpgradeSafetyPreflightConfig
+- name: com.github.operator-framework.operator-controller.api.v1.ProbeCELSpec
+  map:
+    fields:
+    - name: message
+      type:
+        scalar: string
+    - name: rule
+      type:
+        scalar: string
 - name: com.github.operator-framework.operator-controller.api.v1.ProbeType
   scalar: string
 - name: com.github.operator-framework.operator-controller.api.v1.ProgressionProbe
