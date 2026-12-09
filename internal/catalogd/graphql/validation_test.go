@@ -223,3 +223,55 @@ func TestValidateQueryComplexity_CountsFragmentUnderEachField(t *testing.T) {
 		})
 	}
 }
+
+// nestedFields returns the fields from to to, each nested in the previous one,
+// with a leaf field in the last.
+func nestedFields(from, to int) string {
+	var b strings.Builder
+	for i := from; i <= to; i++ {
+		fmt.Fprintf(&b, "f%d { ", i)
+	}
+	b.WriteString("leaf")
+	for i := from; i <= to; i++ {
+		b.WriteString(" }")
+	}
+	return b.String()
+}
+
+// Fragments add no level to the response, so moving levels into a fragment
+// must not change the depth the check sees.
+func TestValidateQueryComplexity_FragmentsAddNoDepth(t *testing.T) {
+	tests := []struct {
+		name    string
+		query   string
+		wantErr string
+	}{
+		{
+			name:  "levels 2 to 10 in a fragment",
+			query: "fragment F on OlmPackage { " + nestedFields(2, 9) + " } { f1 { ...F } }",
+		},
+		{
+			name:  "levels 2 to 10 in an inline fragment",
+			query: "{ f1 { ... on OlmPackage { " + nestedFields(2, 9) + " } } }",
+		},
+		{
+			name:    "levels 2 to 11 in a fragment",
+			query:   "fragment F on OlmPackage { " + nestedFields(2, 10) + " } { f1 { ...F } }",
+			wantErr: "maximum depth",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ValidateQueryComplexity(tt.query)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Errorf("ValidateQueryComplexity() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("ValidateQueryComplexity() = %v, want error containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}

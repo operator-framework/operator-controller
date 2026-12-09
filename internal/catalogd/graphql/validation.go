@@ -74,7 +74,8 @@ func (c *queryComplexity) walkSelectionSet(ss *ast.SelectionSet, depth int, visi
 				return err
 			}
 		case *ast.InlineFragment:
-			if err := c.walkSelectionSet(s.SelectionSet, depth+1, visited); err != nil {
+			// Fragments add no level to the response, so they keep the depth.
+			if err := c.walkSelectionSet(s.SelectionSet, depth, visited); err != nil {
 				return err
 			}
 		case *ast.FragmentSpread:
@@ -84,7 +85,7 @@ func (c *queryComplexity) walkSelectionSet(ss *ast.SelectionSet, depth int, visi
 			}
 			visited[name] = true
 			if frag, ok := c.fragments[name]; ok {
-				if err := c.walkSelectionSet(frag.SelectionSet, depth+1, visited); err != nil {
+				if err := c.walkSelectionSet(frag.SelectionSet, depth, visited); err != nil {
 					return err
 				}
 			}
