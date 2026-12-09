@@ -156,3 +156,70 @@ func TestValidateQueryComplexity_DuplicateFragmentSpreadSkipped(t *testing.T) {
 		t.Fatalf("expected no error with duplicate fragment spreads, got: %v", err)
 	}
 }
+
+// numbered formats each number from 1 to n with format and joins the results.
+func numbered(format string, n int) string {
+	var b strings.Builder
+	for i := 1; i <= n; i++ {
+		fmt.Fprintf(&b, format, i)
+	}
+	return b.String()
+}
+
+// The executor expands a fragment again under every field that spreads it, so
+// the check has to count it each time, as if its selections were inline.
+func TestValidateQueryComplexity_CountsFragmentUnderEachField(t *testing.T) {
+	tests := []struct {
+		name    string
+		query   string
+		wantErr string
+	}{
+		{
+			name:    "fragment aliases spread under 25 root aliases",
+			query:   "fragment F on OlmPackage { " + numbered("a%d: name ", 25) + "} { " + numbered("p%d: olmpackages { ...F } ", 25) + "}",
+			wantErr: "maximum alias count",
+		},
+		{
+			name:    "same aliases written inline",
+			query:   "{ " + numbered("p%d: olmpackages { "+numbered("a%d: name ", 25)+"} ", 25) + "}",
+			wantErr: "maximum alias count",
+		},
+		{
+			name:    "fragment fields spread under 10 root aliases",
+			query:   "fragment F on OlmPackage { " + numbered("f%d ", 50) + "} { " + numbered("p%d: olmpackages { ...F } ", 10) + "}",
+			wantErr: "maximum field count",
+		},
+		{
+			name:    "fragment spread through another fragment",
+			query:   "fragment F on OlmPackage { ...G } fragment G on OlmPackage { " + numbered("a%d: name ", 25) + "} { " + numbered("p%d: olmpackages { ...F } ", 25) + "}",
+			wantErr: "maximum alias count",
+		},
+		{
+			name:  "fragment spread twice in one selection set",
+			query: "fragment F on OlmPackage { " + numbered("a%d: name ", 30) + "} { olmpackages { ...F ...F } }",
+		},
+		{
+			name:  "fragment cycle in one selection set",
+			query: "fragment A on OlmPackage { name ...B } fragment B on OlmPackage { ...A } { olmpackages { ...A } }",
+		},
+		{
+			name:    "fragment that spreads itself under a field",
+			query:   "fragment F on OlmPackage { name bundles { ...F } } { olmpackages { ...F } }",
+			wantErr: "maximum depth",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ValidateQueryComplexity(tt.query)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Errorf("ValidateQueryComplexity() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("ValidateQueryComplexity() = %v, want error containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}
