@@ -24,6 +24,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/sets"
+	"k8s.io/apiserver/pkg/apis/cel"
 	"k8s.io/client-go/util/workqueue"
 	"k8s.io/utils/clock"
 	"pkg.package-operator.run/boxcutter"
@@ -55,6 +56,14 @@ const (
 	// spec is immutable, so a periodic retry lets the revision recover (once the Secret is
 	// replaced or the cluster state catches up) without a controller restart.
 	validationRetryInterval = 10 * time.Second
+
+	// celProbeCostLimit is the runtime cost limit for CEL expressions. Expressions that
+	// exceed this limit will result in a StatusUnknown probe result. The standard k8s
+	// PerCallLimit approximates the CPU time of an expression to 0.1 seconds. Currently,
+	// the upper limit of probes in our API is 20 Progression Probes * 20 Assertions =
+	// 400 probes. A single reconcile with 400 * 0.1s probes results in a maximum time of
+	// 40s, so the limit is reduced by a factor of 10 for a maximum time of 4s instead.
+	celProbeCostLimit = cel.PerCallLimit / 10
 )
 
 // ClusterObjectSetReconciler manages the Kubernetes objects in a ClusterObjectSet.
@@ -700,17 +709,13 @@ func buildProgressionProbes(progressionProbes []ocv1.ProgressionProbe) (probing.
 				conditionProbe := probing.ConditionProbe(probe.ConditionEqual)
 				assertions = append(assertions, &conditionProbe)
 			case ocv1.ProbeTypeCEL:
-				celProbe, err := probing.NewCELProbe(probe.CEL.Rule, probe.CEL.Message)
+				celProbe, err := probing.NewCELProbe(probe.CEL.Rule, probe.CEL.Message,
+					probing.WithCostLimit(celProbeCostLimit),
+				)
 				if err != nil {
 					return nil, &configValidationError{fmt.Errorf("error creating CEL probe: %w", err)}
 				}
 				assertions = append(assertions, celProbe)
-			case ocv1.ProbeTypeFieldsEqual:
-				fieldsEqualProbe := probing.FieldsEqualProbe(probe.FieldsEqual)
-				assertions = append(assertions, &fieldsEqualProbe)
-			case ocv1.ProbeTypeFieldValue:
-				fieldValueProbe := probing.FieldValueProbe(probe.FieldValue)
-				assertions = append(assertions, &fieldValueProbe)
 			default:
 				return nil, &configValidationError{fmt.Errorf("unknown progression probe assertion type %q", probe.Type)}
 			}

@@ -25,10 +25,10 @@ Feature: Install ClusterObjectSet
               group: ""
               kind: PersistentVolumeClaim
           assertions:
-          - type: FieldValue
-            fieldValue:
-              fieldPath: "status.phase"
-              value: "Bound"
+          - type: CEL
+            cel:
+              rule: 'has(self.status) && has(self.status.phase) && self.status.phase == "Bound"'
+              message: "PersistentVolumeClaim is not yet Bound"
         phases:
         - name: pvc
           objects:
@@ -88,10 +88,10 @@ Feature: Install ClusterObjectSet
               group: ""
               kind: PersistentVolumeClaim
           assertions:
-          - type: FieldValue
-            fieldValue:
-              fieldPath: "status.phase"
-              value: "Bound"
+          - type: CEL
+            cel:
+              rule: 'has(self.status) && has(self.status.phase) && self.status.phase == "Bound"'
+              message: "PersistentVolumeClaim is not yet Bound"
         phases:
         - name: pvc
           objects:
@@ -178,10 +178,10 @@ Feature: Install ClusterObjectSet
               matchLabels:
                 test-label: foo
           assertions:
-          - type: FieldValue
-            fieldValue:
-              fieldPath: data.foo
-              value: bar
+          - type: CEL
+            cel:
+              rule: 'has(self.data) && has(self.data.foo) && self.data.foo == "bar"'
+              message: 'ConfigMap data.foo is not "bar"'
         phases:
         - name: cm-1
           objects:
@@ -239,20 +239,20 @@ Feature: Install ClusterObjectSet
               group: ""
               kind: ConfigMap
           assertions:
-          - type: FieldValue
-            fieldValue:
-              fieldPath: data.foo
-              value: bar
+          - type: CEL
+            cel:
+              rule: 'has(self.data) && has(self.data.foo) && self.data.foo == "bar"'
+              message: 'ConfigMap data.foo is not "bar"'
         - selector:
             type: GroupKind
             groupKind:
               group: ""
               kind: ServiceAccount
           assertions:
-          - type: FieldsEqual
-            fieldsEqual:
-              fieldA: "metadata.labels.foo"
-              fieldB: "metadata.labels.bar"
+          - type: CEL
+            cel:
+              rule: 'has(self.metadata.labels) && has(self.metadata.labels.foo) && has(self.metadata.labels.bar) && self.metadata.labels.foo == self.metadata.labels.bar'
+              message: "labels foo and bar are not equal"
         - selector:
             type: Label
             label:
@@ -287,8 +287,8 @@ Feature: Install ClusterObjectSet
                 name: test-serviceaccount
                 namespace: ${TEST_NAMESPACE}
                 labels:
-                  foo: exercise-fieldsEqual-probe
-                  bar: exercise-fieldsEqual-probe
+                  foo: exercise-cel-equality-probe
+                  bar: exercise-cel-equality-probe
         - name: phase3
           objects:
           - type: InlineManifest
