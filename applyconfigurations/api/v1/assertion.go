@@ -29,12 +29,10 @@ import (
 type AssertionApplyConfiguration struct {
 	// type is a required field which specifies the type of probe to use.
 	//
-	// The allowed probe types are "ConditionEqual", "CEL", "FieldsEqual", and "FieldValue".
+	// The allowed probe types are "ConditionEqual" and "CEL".
 	//
 	// When set to "ConditionEqual", the probe checks objects that have reached a condition of specified type and status.
 	// When set to "CEL", the probe evaluates a boolean CEL rule against the object.
-	// When set to "FieldsEqual", the probe checks that the values found at two provided field paths are matching.
-	// When set to "FieldValue", the probe checks that the value found at the provided field path matches what was specified.
 	//
 	// <opcon:experimental>
 	Type *apiv1.ProbeType `json:"type,omitempty"`
@@ -48,14 +46,6 @@ type AssertionApplyConfiguration struct {
 	// checking occur before evaluation, not during CR admission.
 	// Required when type is "CEL", and forbidden otherwise.
 	CEL *ProbeCELSpecApplyConfiguration `json:"cel,omitempty"`
-	// fieldsEqual contains the two field paths whose values are expected to match.
-	//
-	// <opcon:experimental>
-	FieldsEqual *FieldsEqualProbeApplyConfiguration `json:"fieldsEqual,omitempty"`
-	// fieldValue contains the expected field path and value found within.
-	//
-	// <opcon:experimental>
-	FieldValue *FieldValueProbeApplyConfiguration `json:"fieldValue,omitempty"`
 }
 
 // AssertionApplyConfiguration constructs a declarative configuration of the Assertion type for use with
@@ -85,21 +75,5 @@ func (b *AssertionApplyConfiguration) WithConditionEqual(value *ConditionEqualPr
 // If called multiple times, the CEL field is set to the value of the last call.
 func (b *AssertionApplyConfiguration) WithCEL(value *ProbeCELSpecApplyConfiguration) *AssertionApplyConfiguration {
 	b.CEL = value
-	return b
-}
-
-// WithFieldsEqual sets the FieldsEqual field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the FieldsEqual field is set to the value of the last call.
-func (b *AssertionApplyConfiguration) WithFieldsEqual(value *FieldsEqualProbeApplyConfiguration) *AssertionApplyConfiguration {
-	b.FieldsEqual = value
-	return b
-}
-
-// WithFieldValue sets the FieldValue field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the FieldValue field is set to the value of the last call.
-func (b *AssertionApplyConfiguration) WithFieldValue(value *FieldValueProbeApplyConfiguration) *AssertionApplyConfiguration {
-	b.FieldValue = value
 	return b
 }

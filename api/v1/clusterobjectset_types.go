@@ -262,28 +262,22 @@ type ProbeType string
 const (
 	ProbeTypeConditionEqual ProbeType = "ConditionEqual"
 	ProbeTypeCEL            ProbeType = "CEL"
-	ProbeTypeFieldsEqual    ProbeType = "FieldsEqual"
-	ProbeTypeFieldValue     ProbeType = "FieldValue"
 )
 
 // Assertion is a discriminated union which defines the probe type and definition used as an assertion.
 // +union
 // +kubebuilder:validation:XValidation:rule="self.type == 'ConditionEqual' ?has(self.conditionEqual) : !has(self.conditionEqual)",message="conditionEqual is required when type is ConditionEqual, and forbidden otherwise"
 // +kubebuilder:validation:XValidation:rule="self.type == 'CEL' ?has(self.cel) : !has(self.cel)",message="cel is required when type is CEL, and forbidden otherwise"
-// +kubebuilder:validation:XValidation:rule="self.type == 'FieldsEqual' ?has(self.fieldsEqual) : !has(self.fieldsEqual)",message="fieldsEqual is required when type is FieldsEqual, and forbidden otherwise"
-// +kubebuilder:validation:XValidation:rule="self.type == 'FieldValue' ?has(self.fieldValue) : !has(self.fieldValue)",message="fieldValue is required when type is FieldValue, and forbidden otherwise"
 type Assertion struct {
 	// type is a required field which specifies the type of probe to use.
 	//
-	// The allowed probe types are "ConditionEqual", "CEL", "FieldsEqual", and "FieldValue".
+	// The allowed probe types are "ConditionEqual" and "CEL".
 	//
 	// When set to "ConditionEqual", the probe checks objects that have reached a condition of specified type and status.
 	// When set to "CEL", the probe evaluates a boolean CEL rule against the object.
-	// When set to "FieldsEqual", the probe checks that the values found at two provided field paths are matching.
-	// When set to "FieldValue", the probe checks that the value found at the provided field path matches what was specified.
 	//
 	// +unionDiscriminator
-	// +kubebuilder:validation:Enum=ConditionEqual;CEL;FieldsEqual;FieldValue
+	// +kubebuilder:validation:Enum=ConditionEqual;CEL
 	// +required
 	// <opcon:experimental>
 	Type ProbeType `json:"type,omitempty"`
@@ -303,20 +297,6 @@ type Assertion struct {
 	// +unionMember
 	// +optional
 	CEL ProbeCELSpec `json:"cel,omitzero"`
-
-	// fieldsEqual contains the two field paths whose values are expected to match.
-	//
-	// +unionMember
-	// +optional
-	// <opcon:experimental>
-	FieldsEqual FieldsEqualProbe `json:"fieldsEqual,omitzero"`
-
-	// fieldValue contains the expected field path and value found within.
-	//
-	// +unionMember
-	// +optional
-	// <opcon:experimental>
-	FieldValue FieldValueProbe `json:"fieldValue,omitzero"`
 }
 
 // ProbeCELSpec uses Common Expression Language (CEL) to probe an object.
@@ -376,50 +356,6 @@ type ConditionEqualProbe struct {
 	// +required
 	// <opcon:experimental>
 	Status string `json:"status,omitempty"`
-}
-
-// FieldsEqualProbe defines the paths of the two fields required to match for the probe to succeed.
-type FieldsEqualProbe struct {
-	// fieldA sets the field path for the first field, i.e. "spec.replicas". The probe will fail
-	// if the path does not exist.
-	//
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=200
-	// +kubebuilder:validation:XValidation:rule="self.matches('^[a-zA-Z0-9]+(?:\\\\.[a-zA-Z0-9]+)*$')",message="must contain a valid field path. valid fields contain upper or lower-case alphanumeric characters separated by the \".\" character."
-	// +required
-	// <opcon:experimental>
-	FieldA string `json:"fieldA,omitempty"`
-
-	// fieldB sets the field path for the second field, i.e. "status.readyReplicas". The probe will fail
-	// if the path does not exist.
-	//
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=200
-	// +kubebuilder:validation:XValidation:rule="self.matches('^[a-zA-Z0-9]+(?:\\\\.[a-zA-Z0-9]+)*$')",message="must contain a valid field path. valid fields contain upper or lower-case alphanumeric characters separated by the \".\" character."
-	// +required
-	// <opcon:experimental>
-	FieldB string `json:"fieldB,omitempty"`
-}
-
-// FieldValueProbe defines the path and value expected within for the probe to succeed.
-type FieldValueProbe struct {
-	// fieldPath sets the field path for the field to check, i.e. "status.phase". The probe will fail
-	// if the path does not exist.
-	//
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=200
-	// +kubebuilder:validation:XValidation:rule="self.matches('^[a-zA-Z0-9]+(?:\\\\.[a-zA-Z0-9]+)*$')",message="must contain a valid field path. valid fields contain upper or lower-case alphanumeric characters separated by the \".\" character."
-	// +required
-	// <opcon:experimental>
-	FieldPath string `json:"fieldPath,omitempty"`
-
-	// value sets the expected value found at fieldPath, i.e. "Bound".
-	//
-	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=200
-	// +required
-	// <opcon:experimental>
-	Value string `json:"value,omitempty"`
 }
 
 // ClusterObjectSetLifecycleState specifies the lifecycle state of the ClusterObjectSet.

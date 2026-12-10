@@ -416,10 +416,10 @@ var (
 					Kind:  "Namespace",
 				})).
 			WithAssertions(ocv1ac.Assertion().
-				WithType(ocv1.ProbeTypeFieldValue).
-				WithFieldValue(ocv1ac.FieldValueProbe().
-					WithFieldPath("status.phase").
-					WithValue(string(corev1.NamespaceActive)))),
+				WithType(ocv1.ProbeTypeCEL).
+				WithCEL(ocv1ac.ProbeCELSpec().
+					WithRule(fmt.Sprintf("has(self.status) && has(self.status.phase) && self.status.phase == '%s'", corev1.NamespaceActive)).
+					WithMessage("Namespace is not yet Active"))),
 		// PVC probe; asserts that the PVC is in "Bound" phase
 		ocv1ac.ProgressionProbe().
 			WithSelector(ocv1ac.ObjectSelector().
@@ -429,10 +429,10 @@ var (
 					Kind:  "PersistentVolumeClaim",
 				})).
 			WithAssertions(ocv1ac.Assertion().
-				WithType(ocv1.ProbeTypeFieldValue).
-				WithFieldValue(ocv1ac.FieldValueProbe().
-					WithFieldPath("status.phase").
-					WithValue(string(corev1.ClaimBound)))),
+				WithType(ocv1.ProbeTypeCEL).
+				WithCEL(ocv1ac.ProbeCELSpec().
+					WithRule(fmt.Sprintf("has(self.status) && has(self.status.phase) && self.status.phase == '%s'", corev1.ClaimBound)).
+					WithMessage("PersistentVolumeClaim is not yet Bound"))),
 		// StatefulSet probe
 		ocv1ac.ProgressionProbe().WithSelector(
 			ocv1ac.ObjectSelector().WithType(ocv1.SelectorTypeGroupKind).
@@ -469,10 +469,10 @@ var (
 	// replicasUpdatedAssertion checks if status.updatedReplicas == status.replicas.
 	// Works for StatefulSets, Deployments and ReplicaSets.
 	replicasUpdatedAssertion = ocv1ac.Assertion().
-					WithType(ocv1.ProbeTypeFieldsEqual).
-					WithFieldsEqual(ocv1ac.FieldsEqualProbe().
-						WithFieldA("status.updatedReplicas").
-						WithFieldB("status.replicas"))
+					WithType(ocv1.ProbeTypeCEL).
+					WithCEL(ocv1ac.ProbeCELSpec().
+						WithRule("has(self.status) && has(self.status.replicas) && has(self.status.updatedReplicas) && self.status.replicas == self.status.updatedReplicas").
+						WithMessage("updated replicas do not yet match the desired replica count"))
 )
 
 func splitManifestDocuments(file string) []string {

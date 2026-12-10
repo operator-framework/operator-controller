@@ -48,12 +48,6 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: conditionEqual
       type:
         namedType: com.github.operator-framework.operator-controller.api.v1.ConditionEqualProbe
-    - name: fieldValue
-      type:
-        namedType: com.github.operator-framework.operator-controller.api.v1.FieldValueProbe
-    - name: fieldsEqual
-      type:
-        namedType: com.github.operator-framework.operator-controller.api.v1.FieldsEqualProbe
     - name: type
       type:
         namedType: com.github.operator-framework.operator-controller.api.v1.ProbeType
@@ -437,24 +431,6 @@ var schemaYAML = typed.YAMLObject(`types:
       type:
         scalar: string
     - name: type
-      type:
-        scalar: string
-- name: com.github.operator-framework.operator-controller.api.v1.FieldValueProbe
-  map:
-    fields:
-    - name: fieldPath
-      type:
-        scalar: string
-    - name: value
-      type:
-        scalar: string
-- name: com.github.operator-framework.operator-controller.api.v1.FieldsEqualProbe
-  map:
-    fields:
-    - name: fieldA
-      type:
-        scalar: string
-    - name: fieldB
       type:
         scalar: string
 - name: com.github.operator-framework.operator-controller.api.v1.ImageSource

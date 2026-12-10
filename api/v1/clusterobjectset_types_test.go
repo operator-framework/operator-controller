@@ -651,7 +651,7 @@ func TestClusterObjectSetValidity(t *testing.T) {
 			}),
 			valid: true,
 		},
-		"progressionProbe with Label selector and FieldValue assertion is valid": {
+		"progressionProbe with Label selector and CEL assertion is valid": {
 			spec: probeSpec("validity-case-28", ProgressionProbe{
 				Selector: ObjectSelector{
 					Type:  SelectorTypeLabel,
@@ -659,8 +659,8 @@ func TestClusterObjectSetValidity(t *testing.T) {
 				},
 				Assertions: []Assertion{
 					{
-						Type:       ProbeTypeFieldValue,
-						FieldValue: FieldValueProbe{FieldPath: "status.phase", Value: "Bound"},
+						Type: ProbeTypeCEL,
+						CEL:  ProbeCELSpec{Rule: "status.phase == 'Bound'", Message: "status.phase != Bound"},
 					},
 				},
 			}),
@@ -739,8 +739,8 @@ func TestClusterObjectSetValidity(t *testing.T) {
 				Selector: validGroupKindSelector(),
 				Assertions: []Assertion{
 					{
-						Type:           ProbeTypeFieldValue,
-						FieldValue:     FieldValueProbe{FieldPath: "status.phase", Value: "Bound"},
+						Type:           ProbeTypeCEL,
+						CEL:            ProbeCELSpec{Rule: "status.phase == 'Bound'", Message: "status.phase != Bound"},
 						ConditionEqual: ConditionEqualProbe{Type: "Ready", Status: "True"},
 					},
 				},
@@ -760,32 +760,6 @@ func TestClusterObjectSetValidity(t *testing.T) {
 			}),
 			valid:         false,
 			expectedError: "conditionEqual.status: Unsupported value",
-		},
-		"progressionProbe FieldValue rejects invalid field path": {
-			spec: probeSpec("validity-case-38", ProgressionProbe{
-				Selector: validGroupKindSelector(),
-				Assertions: []Assertion{
-					{
-						Type:       ProbeTypeFieldValue,
-						FieldValue: FieldValueProbe{FieldPath: "status..phase", Value: "Bound"},
-					},
-				},
-			}),
-			valid:         false,
-			expectedError: "must contain a valid field path",
-		},
-		"progressionProbe FieldsEqual rejects invalid field path": {
-			spec: probeSpec("validity-case-39", ProgressionProbe{
-				Selector: validGroupKindSelector(),
-				Assertions: []Assertion{
-					{
-						Type:        ProbeTypeFieldsEqual,
-						FieldsEqual: FieldsEqualProbe{FieldA: "spec..replicas", FieldB: "status.readyReplicas"},
-					},
-				},
-			}),
-			valid:         false,
-			expectedError: "must contain a valid field path",
 		},
 		"progressionProbe requires at least one assertion": {
 			spec: probeSpec("validity-case-40", ProgressionProbe{

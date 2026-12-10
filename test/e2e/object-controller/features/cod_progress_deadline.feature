@@ -28,10 +28,10 @@ Feature: ClusterObjectDeployment progress deadline lifecycle
                   matchLabels:
                     probe: deadline-gate
               assertions:
-              - type: FieldValue
-                fieldValue:
-                  fieldPath: data.ready
-                  value: "true"
+              - type: CEL
+                cel:
+                  rule: 'has(self.data) && has(self.data.ready) && self.data.ready == "true"'
+                  message: 'data.ready is not "true"'
             phases:
             - name: resources
               objects:
@@ -128,10 +128,10 @@ Feature: ClusterObjectDeployment progress deadline lifecycle
                   matchLabels:
                     probe: deadline-gate
               assertions:
-              - type: FieldValue
-                fieldValue:
-                  fieldPath: data.ready
-                  value: "true"
+              - type: CEL
+                cel:
+                  rule: 'has(self.data) && has(self.data.ready) && self.data.ready == "true"'
+                  message: 'data.ready is not "true"'
             phases:
             - name: resources
               objects:

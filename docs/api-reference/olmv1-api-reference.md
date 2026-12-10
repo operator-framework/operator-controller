@@ -31,11 +31,9 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `type` _[ProbeType](#probetype)_ | type is a required field which specifies the type of probe to use.<br />The allowed probe types are "ConditionEqual", "CEL", "FieldsEqual", and "FieldValue".<br />When set to "ConditionEqual", the probe checks objects that have reached a condition of specified type and status.<br />When set to "CEL", the probe evaluates a boolean CEL rule against the object.<br />When set to "FieldsEqual", the probe checks that the values found at two provided field paths are matching.<br />When set to "FieldValue", the probe checks that the value found at the provided field path matches what was specified.<br />**Experimental channel:**  |  | Enum: [ConditionEqual CEL FieldsEqual FieldValue] <br />Required: \{\} <br /> |
+| `type` _[ProbeType](#probetype)_ | type is a required field which specifies the type of probe to use.<br />The allowed probe types are "ConditionEqual" and "CEL".<br />When set to "ConditionEqual", the probe checks objects that have reached a condition of specified type and status.<br />When set to "CEL", the probe evaluates a boolean CEL rule against the object.<br />**Experimental channel:**  |  | Enum: [ConditionEqual CEL] <br />Required: \{\} <br /> |
 | `conditionEqual` _[ConditionEqualProbe](#conditionequalprobe)_ | conditionEqual contains the expected condition type and status.<br />**Experimental channel:**  |  | Optional: \{\} <br /> |
 | `cel` _[ProbeCELSpec](#probecelspec)_ | cel contains a boolean CEL rule evaluated against the object's live state.<br />A False result reports the configured message; an evaluation error produces<br />Unknown and reports the error instead. Compilation and boolean result-type<br />checking occur before evaluation, not during CR admission.<br />Required when type is "CEL", and forbidden otherwise. |  | Optional: \{\} <br /> |
-| `fieldsEqual` _[FieldsEqualProbe](#fieldsequalprobe)_ | fieldsEqual contains the two field paths whose values are expected to match.<br />**Experimental channel:**  |  | Optional: \{\} <br /> |
-| `fieldValue` _[FieldValueProbe](#fieldvalueprobe)_ | fieldValue contains the expected field path and value found within.<br />**Experimental channel:**  |  | Optional: \{\} <br /> |
 
 
 #### AvailabilityMode
@@ -620,40 +618,6 @@ _Appears in:_
 | `status` _string_ | status sets the expected condition status.<br />Allowed values are "True" and "False".<br />**Experimental channel:**  |  | Enum: [True False] <br />Required: \{\} <br /> |
 
 
-#### FieldValueProbe
-
-
-
-FieldValueProbe defines the path and value expected within for the probe to succeed.
-
-
-
-_Appears in:_
-- [Assertion](#assertion)
-
-| Field | Description | Default | Validation |
-| --- | --- | --- | --- |
-| `fieldPath` _string_ | fieldPath sets the field path for the field to check, i.e. "status.phase". The probe will fail<br />if the path does not exist.<br />**Experimental channel:**  |  | MaxLength: 200 <br />MinLength: 1 <br />Required: \{\} <br /> |
-| `value` _string_ | value sets the expected value found at fieldPath, i.e. "Bound".<br />**Experimental channel:**  |  | MaxLength: 200 <br />MinLength: 1 <br />Required: \{\} <br /> |
-
-
-#### FieldsEqualProbe
-
-
-
-FieldsEqualProbe defines the paths of the two fields required to match for the probe to succeed.
-
-
-
-_Appears in:_
-- [Assertion](#assertion)
-
-| Field | Description | Default | Validation |
-| --- | --- | --- | --- |
-| `fieldA` _string_ | fieldA sets the field path for the first field, i.e. "spec.replicas". The probe will fail<br />if the path does not exist.<br />**Experimental channel:**  |  | MaxLength: 200 <br />MinLength: 1 <br />Required: \{\} <br /> |
-| `fieldB` _string_ | fieldB sets the field path for the second field, i.e. "status.readyReplicas". The probe will fail<br />if the path does not exist.<br />**Experimental channel:**  |  | MaxLength: 200 <br />MinLength: 1 <br />Required: \{\} <br /> |
-
-
 #### ImageSource
 
 
@@ -770,8 +734,6 @@ _Appears in:_
 | --- | --- |
 | `ConditionEqual` |  |
 | `CEL` |  |
-| `FieldsEqual` |  |
-| `FieldValue` |  |
 
 
 #### ProgressionProbe

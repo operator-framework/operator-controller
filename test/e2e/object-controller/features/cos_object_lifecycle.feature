@@ -104,10 +104,10 @@ Feature: Standalone ClusterObjectSet object lifecycle
               matchLabels:
                 probe: gated
           assertions:
-          - type: FieldValue
-            fieldValue:
-              fieldPath: metadata.annotations.ready
-              value: "true"
+          - type: CEL
+            cel:
+              rule: 'has(self.metadata.annotations) && has(self.metadata.annotations.ready) && self.metadata.annotations.ready == "true"'
+              message: 'annotation "ready" is not "true"'
         phases:
         - name: first
           objects:
