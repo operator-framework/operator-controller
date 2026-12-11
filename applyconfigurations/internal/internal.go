@@ -241,6 +241,35 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: install
       type:
         namedType: com.github.operator-framework.operator-controller.api.v1.ClusterExtensionInstallStatus
+- name: com.github.operator-framework.operator-controller.api.v1.ClusterObjectArchive
+  map:
+    fields:
+    - name: apiVersion
+      type:
+        scalar: string
+    - name: kind
+      type:
+        scalar: string
+    - name: metadata
+      type:
+        namedType: io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta
+    - name: spec
+      type:
+        namedType: com.github.operator-framework.operator-controller.api.v1.ClusterObjectArchiveSpec
+- name: com.github.operator-framework.operator-controller.api.v1.ClusterObjectArchiveSpec
+  map:
+    fields:
+    - name: manifests
+      type:
+        list:
+          elementType:
+            namedType: io.k8s.apimachinery.pkg.apis.meta.v1.unstructured.Unstructured
+          elementRelationship: atomic
+    - name: type
+      type:
+        namedType: com.github.operator-framework.operator-controller.api.v1.ClusterObjectArchiveType
+- name: com.github.operator-framework.operator-controller.api.v1.ClusterObjectArchiveType
+  scalar: string
 - name: com.github.operator-framework.operator-controller.api.v1.ClusterObjectDeployment
   map:
     fields:

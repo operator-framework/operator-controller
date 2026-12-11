@@ -13,6 +13,8 @@ Package v1 contains API Schema definitions for the olm v1 API group
 - [ClusterCatalogList](#clustercataloglist)
 - [ClusterExtension](#clusterextension)
 - [ClusterExtensionList](#clusterextensionlist)
+- [ClusterObjectArchive](#clusterobjectarchive)
+- [ClusterObjectArchiveList](#clusterobjectarchivelist)
 - [ClusterObjectDeployment](#clusterobjectdeployment)
 - [ClusterObjectDeploymentList](#clusterobjectdeploymentlist)
 
@@ -383,6 +385,87 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#condition-v1-meta) array_ | conditions represents the current state of the ClusterExtension.<br />The set of condition types which apply to all spec.source variations are Installed and Progressing.<br />The Installed condition represents whether the bundle has been installed for this ClusterExtension:<br />  - When Installed is True and the Reason is Succeeded, the bundle has been successfully installed.<br />  - When Installed is False and the Reason is Failed, the bundle has failed to install.<br />The Progressing condition represents whether or not the ClusterExtension is advancing towards a new state.<br />When Progressing is True and the Reason is Succeeded, the ClusterExtension is making progress towards a new state.<br />When Progressing is True and the Reason is Retrying, the ClusterExtension has encountered an error that could be resolved on subsequent reconciliation attempts.<br />When Progressing is False and the Reason is Blocked, the ClusterExtension has encountered an error that requires manual intervention for recovery.<br />**Experimental channel:** <br />When Progressing is True and Reason is RollingOut, the ClusterExtension has one or more ClusterObjectSets in active roll out.<br /><br />When the ClusterExtension is sourced from a catalog, it surfaces deprecation conditions based on catalog metadata.<br />These are indications from a package owner to guide users away from a particular package, channel, or bundle:<br />  - BundleDeprecated is True if the installed bundle is marked deprecated, False if not deprecated, or Unknown if no bundle is installed yet or if catalog data is unavailable.<br />  - ChannelDeprecated is True if any requested channel is marked deprecated, False if not deprecated, or Unknown if catalog data is unavailable.<br />  - PackageDeprecated is True if the requested package is marked deprecated, False if not deprecated, or Unknown if catalog data is unavailable.<br />  - Deprecated is a rollup condition that is True when any deprecation exists, False when none exist, or Unknown when catalog data is unavailable. |  | Optional: \{\} <br /> |
 | `install` _[ClusterExtensionInstallStatus](#clusterextensioninstallstatus)_ | install is a representation of the current installation status for this ClusterExtension. |  | Optional: \{\} <br /> |
+
+
+#### ClusterObjectArchive
+
+
+
+ClusterObjectArchive stores immutable Kubernetes object manifests independently
+of rollout intent. It is an experimental, cluster-scoped API. Creating an archive
+stores content only; it does not apply objects or report rollout readiness.
+
+
+
+_Appears in:_
+- [ClusterObjectArchiveList](#clusterobjectarchivelist)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `apiVersion` _string_ | `olm.operatorframework.io/v1` | | |
+| `kind` _string_ | `ClusterObjectArchive` | | |
+| `kind` _string_ | Kind is a string value representing the REST resource this object represents.<br />Servers may infer this from the endpoint the client submits requests to.<br />Cannot be updated.<br />In CamelCase.<br />More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds |  | Optional: \{\} <br /> |
+| `apiVersion` _string_ | APIVersion defines the versioned schema of this representation of an object.<br />Servers should convert recognized schemas to the latest internal value, and<br />may reject unrecognized values.<br />More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources |  | Optional: \{\} <br /> |
+| `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  | Optional: \{\} <br /> |
+| `spec` _[ClusterObjectArchiveSpec](#clusterobjectarchivespec)_ | spec defines the required, immutable content of the archive. |  | Required: \{\} <br /> |
+
+
+#### ClusterObjectArchiveList
+
+
+
+ClusterObjectArchiveList contains ClusterObjectArchive objects.
+
+
+
+
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `apiVersion` _string_ | `olm.operatorframework.io/v1` | | |
+| `kind` _string_ | `ClusterObjectArchiveList` | | |
+| `kind` _string_ | Kind is a string value representing the REST resource this object represents.<br />Servers may infer this from the endpoint the client submits requests to.<br />Cannot be updated.<br />In CamelCase.<br />More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds |  | Optional: \{\} <br /> |
+| `apiVersion` _string_ | APIVersion defines the versioned schema of this representation of an object.<br />Servers should convert recognized schemas to the latest internal value, and<br />may reject unrecognized values.<br />More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources |  | Optional: \{\} <br /> |
+| `metadata` _[ListMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#listmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  | Optional: \{\} <br /> |
+| `items` _[ClusterObjectArchive](#clusterobjectarchive) array_ | items is the list of archives. |  | Required: \{\} <br /> |
+
+
+#### ClusterObjectArchiveSpec
+
+
+
+ClusterObjectArchiveSpec defines an immutable group of stored manifests.
+At least one manifest must be set. Once created, the archive content cannot
+be changed: manifests cannot be added, removed, or reordered, and the
+content of each manifest cannot be modified. Create a new archive to change
+content. List order has no meaning.
+
+
+
+_Appears in:_
+- [ClusterObjectArchive](#clusterobjectarchive)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `type` _[ClusterObjectArchiveType](#clusterobjectarchivetype)_ | type is a required field which specifies the type of content stored in<br />the archive.<br />The allowed content type is "InlineManifests".<br />When set to "InlineManifests", the archive stores Kubernetes object<br />manifests inline in spec.manifests. |  | Enum: [InlineManifests] <br />Required: \{\} <br /> |
+| `manifests` _[Unstructured](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.31/#unstructured-unstructured-v1) array_ | manifests is a required list of 1 to 256 Kubernetes object manifests<br />stored inline in the archive. The list is immutable: manifests cannot be<br />added, removed, or reordered, and the content of each manifest cannot be<br />modified. Each manifest must be a valid Kubernetes<br />resource with a non-empty apiVersion, kind, and metadata.name. Admission<br />validates only this structure; it does not validate a manifest against<br />the schema of its apiVersion and kind, does not verify resource scope or<br />namespace correctness, and does not enforce uniqueness of the manifests'<br />target identities (apiVersion, kind, name, and namespace).<br />Each manifest is identified by its target identity: apiVersion, kind,<br />metadata.name, and metadata.namespace. Consumers resolving a reference<br />must match exactly one manifest by that identity, treating omitted and<br />empty namespaces as equal.<br />List order has no rollout meaning. |  | MaxItems: 256 <br />MinItems: 1 <br />items:XEmbeddedResource: \{\} <br />items:XPreserveUnknownFields: \{\} <br />items:XValidation: \{has(self.metadata.name) && self.metadata.name != '' metadata.name is required    <nil>\} <br />Optional: \{\} <br /> |
+
+
+#### ClusterObjectArchiveType
+
+_Underlying type:_ _string_
+
+ClusterObjectArchiveType defines the type of content stored in a ClusterObjectArchive.
+
+_Validation:_
+- Enum: [InlineManifests]
+
+_Appears in:_
+- [ClusterObjectArchiveSpec](#clusterobjectarchivespec)
+
+| Field | Description |
+| --- | --- |
+| `InlineManifests` | ClusterObjectArchiveTypeInlineManifests stores Kubernetes object manifests<br />inline in the archive.<br /> |
 
 
 #### ClusterObjectDeployment

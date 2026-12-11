@@ -60,6 +60,10 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &apiv1.ClusterExtensionSpecApplyConfiguration{}
 	case v1.SchemeGroupVersion.WithKind("ClusterExtensionStatus"):
 		return &apiv1.ClusterExtensionStatusApplyConfiguration{}
+	case v1.SchemeGroupVersion.WithKind("ClusterObjectArchive"):
+		return &apiv1.ClusterObjectArchiveApplyConfiguration{}
+	case v1.SchemeGroupVersion.WithKind("ClusterObjectArchiveSpec"):
+		return &apiv1.ClusterObjectArchiveSpecApplyConfiguration{}
 	case v1.SchemeGroupVersion.WithKind("ClusterObjectDeployment"):
 		return &apiv1.ClusterObjectDeploymentApplyConfiguration{}
 	case v1.SchemeGroupVersion.WithKind("ClusterObjectDeploymentSpec"):
