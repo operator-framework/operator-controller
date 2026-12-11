@@ -31,10 +31,9 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `type` _[ProbeType](#probetype)_ | type is a required field which specifies the type of probe to use.<br />The allowed probe types are "ConditionEqual", "FieldsEqual", and "FieldValue".<br />When set to "ConditionEqual", the probe checks objects that have reached a condition of specified type and status.<br />When set to "FieldsEqual", the probe checks that the values found at two provided field paths are matching.<br />When set to "FieldValue", the probe checks that the value found at the provided field path matches what was specified.<br />**Experimental channel:**  |  | Enum: [ConditionEqual FieldsEqual FieldValue] <br />Required: \{\} <br /> |
+| `type` _[ProbeType](#probetype)_ | type is a required field which specifies the type of probe to use.<br />The allowed probe types are "ConditionEqual" and "CEL".<br />When set to "ConditionEqual", the probe checks objects that have reached a condition of specified type and status.<br />When set to "CEL", the probe evaluates a boolean CEL rule against the object.<br />**Experimental channel:**  |  | Enum: [ConditionEqual CEL] <br />Required: \{\} <br /> |
 | `conditionEqual` _[ConditionEqualProbe](#conditionequalprobe)_ | conditionEqual contains the expected condition type and status.<br />**Experimental channel:**  |  | Optional: \{\} <br /> |
-| `fieldsEqual` _[FieldsEqualProbe](#fieldsequalprobe)_ | fieldsEqual contains the two field paths whose values are expected to match.<br />**Experimental channel:**  |  | Optional: \{\} <br /> |
-| `fieldValue` _[FieldValueProbe](#fieldvalueprobe)_ | fieldValue contains the expected field path and value found within.<br />**Experimental channel:**  |  | Optional: \{\} <br /> |
+| `cel` _[ProbeCELSpec](#probecelspec)_ | cel contains a boolean CEL rule evaluated against the object's live state.<br />A False result reports the configured message; an evaluation error produces<br />Unknown and reports the error instead. Compilation and boolean result-type<br />checking occur before evaluation, not during CR admission.<br />Required when type is "CEL", and forbidden otherwise. |  | Optional: \{\} <br /> |
 
 
 #### AvailabilityMode
@@ -619,40 +618,6 @@ _Appears in:_
 | `status` _string_ | status sets the expected condition status.<br />Allowed values are "True" and "False".<br />**Experimental channel:**  |  | Enum: [True False] <br />Required: \{\} <br /> |
 
 
-#### FieldValueProbe
-
-
-
-FieldValueProbe defines the path and value expected within for the probe to succeed.
-
-
-
-_Appears in:_
-- [Assertion](#assertion)
-
-| Field | Description | Default | Validation |
-| --- | --- | --- | --- |
-| `fieldPath` _string_ | fieldPath sets the field path for the field to check, i.e. "status.phase". The probe will fail<br />if the path does not exist.<br />**Experimental channel:**  |  | MaxLength: 200 <br />MinLength: 1 <br />Required: \{\} <br /> |
-| `value` _string_ | value sets the expected value found at fieldPath, i.e. "Bound".<br />**Experimental channel:**  |  | MaxLength: 200 <br />MinLength: 1 <br />Required: \{\} <br /> |
-
-
-#### FieldsEqualProbe
-
-
-
-FieldsEqualProbe defines the paths of the two fields required to match for the probe to succeed.
-
-
-
-_Appears in:_
-- [Assertion](#assertion)
-
-| Field | Description | Default | Validation |
-| --- | --- | --- | --- |
-| `fieldA` _string_ | fieldA sets the field path for the first field, i.e. "spec.replicas". The probe will fail<br />if the path does not exist.<br />**Experimental channel:**  |  | MaxLength: 200 <br />MinLength: 1 <br />Required: \{\} <br /> |
-| `fieldB` _string_ | fieldB sets the field path for the second field, i.e. "status.readyReplicas". The probe will fail<br />if the path does not exist.<br />**Experimental channel:**  |  | MaxLength: 200 <br />MinLength: 1 <br />Required: \{\} <br /> |
-
-
 #### ImageSource
 
 
@@ -731,6 +696,29 @@ _Appears in:_
 | `crdUpgradeSafety` _[CRDUpgradeSafetyPreflightConfig](#crdupgradesafetypreflightconfig)_ | crdUpgradeSafety configures the CRD Upgrade Safety pre-flight checks that run<br />before upgrades of installed content.<br />The CRD Upgrade Safety pre-flight check safeguards from unintended consequences of upgrading a CRD,<br />such as data loss. |  |  |
 
 
+#### ProbeCELSpec
+
+
+
+ProbeCELSpec uses Common Expression Language (CEL) to probe an object.
+CEL rules must evaluate to a boolean to be valid. The variable self refers to
+the live Kubernetes resource described by the enclosing phase-object entry,
+including its status.
+See:
+https://kubernetes.io/docs/reference/using-api/cel
+https://github.com/google/cel-go
+
+
+
+_Appears in:_
+- [Assertion](#assertion)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `rule` _string_ | rule is the CEL expression to evaluate. The dynamically typed variable self<br />refers to the live Kubernetes resource described by the enclosing phase-object<br />entry, including its status, regardless of the desired manifest's source.<br />The controller compiles and type-checks rule before evaluation. Its inferred<br />result type must be boolean; compilation failures and non-boolean result types<br />are invalid configuration. CR admission validates only the configuration's<br />structure and string bounds, not CEL syntax or types.<br />True passes the probe. False fails it and reports message. An evaluation<br />error, such as an unguarded missing-field access, produces Unknown and reports<br />the error instead of message.<br />See https://kubernetes.io/docs/reference/using-api/cel and<br />https://github.com/google/cel-go. |  | MaxLength: 1024 <br />MinLength: 1 <br />Required: \{\} <br /> |
+| `message` _string_ | message is the human-readable explanation reported only when rule evaluates<br />to False. Evaluation errors produce Unknown and report the error instead.<br />Consumers must not parse this message. |  | MaxLength: 1024 <br />MinLength: 1 <br />Required: \{\} <br /> |
+
+
 #### ProbeType
 
 _Underlying type:_ _string_
@@ -745,8 +733,7 @@ _Appears in:_
 | Field | Description |
 | --- | --- |
 | `ConditionEqual` |  |
-| `FieldsEqual` |  |
-| `FieldValue` |  |
+| `CEL` |  |
 
 
 #### ProgressionProbe

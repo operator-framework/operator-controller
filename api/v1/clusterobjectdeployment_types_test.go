@@ -152,7 +152,7 @@ func TestClusterObjectDeploymentTemplateIsMutable(t *testing.T) {
 	cod.Spec.Template.Spec.Phases[0].Objects[0].InlineManifest.Object["data"] = map[string]interface{}{"mode": "updated"}
 	cod.Spec.Template.Spec.CollisionProtection = CollisionProtectionNone
 	cod.Spec.Template.Spec.ProgressionProbes[0], cod.Spec.Template.Spec.ProgressionProbes[1] = cod.Spec.Template.Spec.ProgressionProbes[1], cod.Spec.Template.Spec.ProgressionProbes[0]
-	cod.Spec.Template.Spec.ProgressionProbes[0].Assertions[0].FieldValue.Value = "updated"
+	cod.Spec.Template.Spec.ProgressionProbes[0].Assertions[0].CEL.Message = "updated"
 	expected := cod.Spec.DeepCopy()
 	require.NoError(t, c.Update(t.Context(), cod))
 	cod = getTestClusterObjectDeployment(t, c, cod.Name)
@@ -436,8 +436,8 @@ func codProbe(value string) ProgressionProbe {
 	return ProgressionProbe{
 		Selector: ObjectSelector{Type: SelectorTypeGroupKind, GroupKind: metav1.GroupKind{Kind: "ConfigMap"}},
 		Assertions: []Assertion{{
-			Type:       ProbeTypeFieldValue,
-			FieldValue: FieldValueProbe{FieldPath: "data.mode", Value: value},
+			Type: ProbeTypeCEL,
+			CEL:  ProbeCELSpec{Rule: fmt.Sprintf("self.data.mode == '%s'", value), Message: fmt.Sprintf("data.mode != '%s'", value)},
 		}},
 	}
 }

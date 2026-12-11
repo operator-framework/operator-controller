@@ -61,7 +61,7 @@ func Test_templateHash_isStableAndSensitive(t *testing.T) {
 	probesChanged := testTemplate()
 	probesChanged.Spec.ProgressionProbes = []ocv1.ProgressionProbe{{
 		Selector:   ocv1.ObjectSelector{Type: ocv1.SelectorTypeGroupKind, GroupKind: metav1.GroupKind{Kind: "ConfigMap"}},
-		Assertions: []ocv1.Assertion{{Type: ocv1.ProbeTypeFieldValue}},
+		Assertions: []ocv1.Assertion{{Type: ocv1.ProbeTypeCEL}},
 	}}
 	require.NotEqual(t, h1, templateHash(probesChanged), "a progressionProbes-only change must create a new revision")
 }

@@ -42,15 +42,12 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.operator-framework.operator-controller.api.v1.Assertion
   map:
     fields:
+    - name: cel
+      type:
+        namedType: com.github.operator-framework.operator-controller.api.v1.ProbeCELSpec
     - name: conditionEqual
       type:
         namedType: com.github.operator-framework.operator-controller.api.v1.ConditionEqualProbe
-    - name: fieldValue
-      type:
-        namedType: com.github.operator-framework.operator-controller.api.v1.FieldValueProbe
-    - name: fieldsEqual
-      type:
-        namedType: com.github.operator-framework.operator-controller.api.v1.FieldsEqualProbe
     - name: type
       type:
         namedType: com.github.operator-framework.operator-controller.api.v1.ProbeType
@@ -436,24 +433,6 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: type
       type:
         scalar: string
-- name: com.github.operator-framework.operator-controller.api.v1.FieldValueProbe
-  map:
-    fields:
-    - name: fieldPath
-      type:
-        scalar: string
-    - name: value
-      type:
-        scalar: string
-- name: com.github.operator-framework.operator-controller.api.v1.FieldsEqualProbe
-  map:
-    fields:
-    - name: fieldA
-      type:
-        scalar: string
-    - name: fieldB
-      type:
-        scalar: string
 - name: com.github.operator-framework.operator-controller.api.v1.ImageSource
   map:
     fields:
@@ -548,6 +527,15 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: crdUpgradeSafety
       type:
         namedType: com.github.operator-framework.operator-controller.api.v1.CRDUpgradeSafetyPreflightConfig
+- name: com.github.operator-framework.operator-controller.api.v1.ProbeCELSpec
+  map:
+    fields:
+    - name: message
+      type:
+        scalar: string
+    - name: rule
+      type:
+        scalar: string
 - name: com.github.operator-framework.operator-controller.api.v1.ProbeType
   scalar: string
 - name: com.github.operator-framework.operator-controller.api.v1.ProgressionProbe
