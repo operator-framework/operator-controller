@@ -103,11 +103,11 @@ func ClusterExtensionIsRemoved(ctx context.Context) error {
 	return shared.ResourceRemoved(ctx, fmt.Sprintf("clusterextension/%s", sc.ClusterExtensionName))
 }
 
-// ClusterExtensionIsRolledOut waits for the ClusterExtension's Progressing condition to be True with reason Succeeded,
+// ClusterExtensionIsRolledOut waits for the ClusterExtension's Progressing condition to be False with reason Succeeded,
 // for the current generation, then gathers its constituent resources into the scenario context. Polls with timeout.
 func ClusterExtensionIsRolledOut(ctx context.Context) error {
 	sc := shared.Scenario(ctx)
-	if err := waitForExtensionCondition(ctx, ocv1.ClusterExtensionTypeProgressing, metav1.ConditionTrue, ptr.To(ocv1.ClusterExtensionReasonSucceeded), nil); err != nil {
+	if err := waitForExtensionCondition(ctx, ocv1.ClusterExtensionTypeProgressing, metav1.ConditionFalse, ptr.To(ocv1.ClusterExtensionReasonSucceeded), nil); err != nil {
 		return err
 	}
 

@@ -50,7 +50,7 @@ Feature: Recover cluster extension from errors that might occur during its lifet
     And ClusterExtension reports Progressing as True with Reason Retrying
     When namespace "${TEST_NAMESPACE}" is available
     Then ClusterExtension is available
-    And ClusterExtension reports Progressing as True with Reason Succeeded
+    And ClusterExtension reports Progressing as False with Reason Succeeded
 
   Scenario: Install ClusterExtension after conflicting resource is removed
     Given namespace "${TEST_NAMESPACE}" is available
@@ -108,7 +108,7 @@ Feature: Recover cluster extension from errors that might occur during its lifet
     And ClusterExtension reports Installed as False
     When resource "deployment/test-operator-${SCENARIO_ID}" is removed
     Then ClusterExtension is available
-    And ClusterExtension reports Progressing as True with Reason Succeeded
+    And ClusterExtension reports Progressing as False with Reason Succeeded
     And ClusterExtension reports Installed as True
 
   # CATALOG DELETION RESILIENCE SCENARIOS
@@ -202,6 +202,6 @@ Feature: Recover cluster extension from errors that might occur during its lifet
               matchLabels:
                 "olm.operatorframework.io/metadata.name": ${CATALOG:test}
       """
-    And ClusterExtension reports Progressing as True with Reason Succeeded
+    And ClusterExtension reports Progressing as False with Reason Succeeded
     Then ClusterExtension is available
     And ClusterExtension reports Installed as True
