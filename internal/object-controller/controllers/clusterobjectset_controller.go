@@ -699,6 +699,12 @@ func buildProgressionProbes(progressionProbes []ocv1.ProgressionProbe) (probing.
 			case ocv1.ProbeTypeConditionEqual:
 				conditionProbe := probing.ConditionProbe(probe.ConditionEqual)
 				assertions = append(assertions, &conditionProbe)
+			case ocv1.ProbeTypeCEL:
+				celProbe, err := probing.NewCELProbe(probe.CEL.Rule, probe.CEL.Message)
+				if err != nil {
+					return nil, &configValidationError{fmt.Errorf("error creating CEL probe: %w", err)}
+				}
+				assertions = append(assertions, celProbe)
 			case ocv1.ProbeTypeFieldsEqual:
 				fieldsEqualProbe := probing.FieldsEqualProbe(probe.FieldsEqual)
 				assertions = append(assertions, &fieldsEqualProbe)
