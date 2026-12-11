@@ -707,6 +707,25 @@ type ObjectCounts struct {
 	// +kubebuilder:validation:Minimum:=0
 	// +kubebuilder:validation:Maximum:=1000
 	Ready *int64 `json:"ready,omitempty"`
+
+	// superseded is the number of objects in this object set that are observed
+	// under the control of another object set in the same group with a higher
+	// revision. These objects also count as present, but not as synced. This
+	// describes observed ownership, not a cumulative count of transfers.
+	// Set to zero during teardown.
+	// +required
+	// +kubebuilder:validation:Minimum:=0
+	// +kubebuilder:validation:Maximum:=1000
+	Superseded *int64 `json:"superseded,omitempty"`
+
+	// colliding is the number of objects in this object set whose adoption is
+	// refused by the configured collision protection policy. The conflicting
+	// resources exist on the cluster but do not count as present, synced, or
+	// superseded. Set to zero during teardown.
+	// +required
+	// +kubebuilder:validation:Minimum:=0
+	// +kubebuilder:validation:Maximum:=1000
+	Colliding *int64 `json:"colliding,omitempty"`
 }
 
 // ObjectStatus identifies a managed object and its failure messages.

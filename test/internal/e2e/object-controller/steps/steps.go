@@ -39,7 +39,7 @@ func RegisterSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" has observed phase "([^"]+)" with a non-empty digest$`, ClusterObjectSetHasObservedPhase)
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" is archived$`, ClusterObjectSetIsArchived)
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" is eventually deleted$`, ClusterObjectSetIsEventuallyDeleted)
-	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" reports aggregate object counts: total=(\d+), present=(\d+), synced=(\d+), ready=(\d+)$`, ClusterObjectSetHasAggregateObjectCounts)
+	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" reports aggregate object counts: total=(\d+), present=(\d+), synced=(\d+), ready=(\d+), superseded=(\d+), colliding=(\d+)$`, ClusterObjectSetHasAggregateObjectCounts)
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" contains annotation "([^"]+)" with value$`, ClusterObjectSetHasAnnotationWithValue)
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" has label "([^"]+)" with value "([^"]+)"$`, ClusterObjectSetHasLabelWithValue)
 	sc.Step(`^(?i)ClusterObjectSet "([^"]+)" has group "([^"]+)"$`, ClusterObjectSetHasGroup)
@@ -174,7 +174,7 @@ func ClusterObjectDeploymentReportsConditionWithoutMsg(ctx context.Context, name
 
 // ClusterObjectSetHasAggregateObjectCounts waits for the named ClusterObjectSet to report exact
 // aggregate object counts (summed across all phases). Polls with timeout.
-func ClusterObjectSetHasAggregateObjectCounts(ctx context.Context, cosName string, total, present, synced, ready int64) error {
+func ClusterObjectSetHasAggregateObjectCounts(ctx context.Context, cosName string, total, present, synced, ready, superseded, colliding int64) error {
 	sc := shared.Scenario(ctx)
 	cosName = shared.SubstituteScenarioVars(cosName, sc)
 	shared.WaitFor(ctx, func() bool {
@@ -189,7 +189,9 @@ func ClusterObjectSetHasAggregateObjectCounts(ctx context.Context, cosName strin
 		return ptr.Deref(cos.Status.ObjectCounts.Total, -1) == total &&
 			ptr.Deref(cos.Status.ObjectCounts.Present, -1) == present &&
 			ptr.Deref(cos.Status.ObjectCounts.Synced, -1) == synced &&
-			ptr.Deref(cos.Status.ObjectCounts.Ready, -1) == ready
+			ptr.Deref(cos.Status.ObjectCounts.Ready, -1) == ready &&
+			ptr.Deref(cos.Status.ObjectCounts.Superseded, -1) == superseded &&
+			ptr.Deref(cos.Status.ObjectCounts.Colliding, -1) == colliding
 	})
 	return nil
 }
