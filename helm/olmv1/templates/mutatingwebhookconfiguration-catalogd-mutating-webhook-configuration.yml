@@ -7,11 +7,13 @@ metadata:
     app.kubernetes.io/name: catalogd
     {{- include "olmv1.labels" . | nindent 4 }}
   annotations:
+    {{- $annotations := omit (.Values.options.catalogd.webhook.annotations | default dict) "olm.operatorframework.io/feature-set" }}
     {{- if .Values.options.certManager.enabled }}
     cert-manager.io/inject-ca-from-secret: cert-manager/olmv1-ca
+    {{- $annotations = omit $annotations "cert-manager.io/inject-ca-from-secret" }}
     {{- end }}
-    {{- if .Values.options.openshift.enabled }}
-    service.beta.openshift.io/inject-cabundle: "true"
+    {{- with $annotations }}
+    {{- toYaml . | nindent 4 }}
     {{- end }}
     {{- include "olmv1.annotations" . | nindent 4 }}
 webhooks:
