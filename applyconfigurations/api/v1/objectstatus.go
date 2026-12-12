@@ -18,30 +18,44 @@ limitations under the License.
 
 package v1
 
+import (
+	apiv1 "github.com/operator-framework/operator-controller/api/v1"
+)
+
 // ObjectStatusApplyConfiguration represents a declarative configuration of the ObjectStatus type for use
 // with apply.
 //
-// ObjectStatus identifies a managed object and its failure messages.
+// ObjectStatus reports observed facts about an object with current problems or
+// notable ownership. The object may be missing or controlled by a conflicting
+// owner; it is not necessarily managed by this ClusterObjectSet. At least one of
+// probeResults, ownership, deletion, or validationErrors is set.
 type ObjectStatusApplyConfiguration struct {
-	// group is the API group of the object (empty string for core
-	// resources). At most 253 characters (DNS subdomain max).
-	Group *string `json:"group,omitempty"`
-	// resource is the lowercase, plural resource type of the object
-	// (for example, "pods" or "configmaps"). Must be between 1 and 63
-	// characters.
-	Resource *string `json:"resource,omitempty"`
-	// namespace is the namespace of the object. Empty for cluster-scoped
-	// resources. At most 253 characters (DNS subdomain max).
-	Namespace *string `json:"namespace,omitempty"`
-	// name is the name of the object. Must be between 1 and 253
-	// characters (DNS subdomain max).
-	Name *string `json:"name,omitempty"`
-	// messages lists the failure reasons for this object. The maximum
-	// of 18 entries accounts for up to 16 assertion probe failures,
-	// one collision message, and one message to note truncation if necessary.
-	// Each message is at most 1024 characters; longer messages are truncated
-	// by the controller.
-	Messages []string `json:"messages,omitempty"`
+	// object identifies the object by apiVersion, kind, namespace, and name,
+	// matching the declared object manifest.
+	Object *ObjectReferenceApplyConfiguration `json:"object,omitempty"`
+	// probeResults lists the object's progression probe results that are not passing,
+	// keyed by probe type. Probes of objects in phases that are waiting for an
+	// earlier phase are not reported. At most 8 entries.
+	ProbeResults []ObjectProbeResultApplyConfiguration `json:"probeResults,omitempty"`
+	// ownership reports when this ClusterObjectSet does not control the object:
+	// - Colliding: the object exists but this ClusterObjectSet cannot take
+	// ownership of it under the configured collision protection policy.
+	// - Superseded: the object is controlled by another ClusterObjectSet in the
+	// same group with a higher .spec.revision.
+	//
+	// Omitted when this ClusterObjectSet controls the object.
+	Ownership *apiv1.ObjectOwnership `json:"ownership,omitempty"`
+	// deletion reports the object's teardown state:
+	// - AwaitingDeletion: the object is owned by this ClusterObjectSet, has been
+	// requested for deletion, and is not yet gone from the cluster.
+	//
+	// Omitted when the object is not being torn down.
+	Deletion *apiv1.ObjectDeletion `json:"deletion,omitempty"`
+	// validationErrors contains human-readable explanations of why the object
+	// failed preflight validation. Consumers must not parse these messages.
+	// Omitted when the object has no reportable preflight errors, including
+	// when the phase is waiting for an earlier phase.
+	ValidationErrors []string `json:"validationErrors,omitempty"`
 }
 
 // ObjectStatusApplyConfiguration constructs a declarative configuration of the ObjectStatus type for use with
@@ -50,44 +64,49 @@ func ObjectStatus() *ObjectStatusApplyConfiguration {
 	return &ObjectStatusApplyConfiguration{}
 }
 
-// WithGroup sets the Group field in the declarative configuration to the given value
+// WithObject sets the Object field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Group field is set to the value of the last call.
-func (b *ObjectStatusApplyConfiguration) WithGroup(value string) *ObjectStatusApplyConfiguration {
-	b.Group = &value
+// If called multiple times, the Object field is set to the value of the last call.
+func (b *ObjectStatusApplyConfiguration) WithObject(value *ObjectReferenceApplyConfiguration) *ObjectStatusApplyConfiguration {
+	b.Object = value
 	return b
 }
 
-// WithResource sets the Resource field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Resource field is set to the value of the last call.
-func (b *ObjectStatusApplyConfiguration) WithResource(value string) *ObjectStatusApplyConfiguration {
-	b.Resource = &value
-	return b
-}
-
-// WithNamespace sets the Namespace field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Namespace field is set to the value of the last call.
-func (b *ObjectStatusApplyConfiguration) WithNamespace(value string) *ObjectStatusApplyConfiguration {
-	b.Namespace = &value
-	return b
-}
-
-// WithName sets the Name field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Name field is set to the value of the last call.
-func (b *ObjectStatusApplyConfiguration) WithName(value string) *ObjectStatusApplyConfiguration {
-	b.Name = &value
-	return b
-}
-
-// WithMessages adds the given value to the Messages field in the declarative configuration
+// WithProbeResults adds the given value to the ProbeResults field in the declarative configuration
 // and returns the receiver, so that objects can be build by chaining "With" function invocations.
-// If called multiple times, values provided by each call will be appended to the Messages field.
-func (b *ObjectStatusApplyConfiguration) WithMessages(values ...string) *ObjectStatusApplyConfiguration {
+// If called multiple times, values provided by each call will be appended to the ProbeResults field.
+func (b *ObjectStatusApplyConfiguration) WithProbeResults(values ...*ObjectProbeResultApplyConfiguration) *ObjectStatusApplyConfiguration {
 	for i := range values {
-		b.Messages = append(b.Messages, values[i])
+		if values[i] == nil {
+			panic("nil value passed to WithProbeResults")
+		}
+		b.ProbeResults = append(b.ProbeResults, *values[i])
+	}
+	return b
+}
+
+// WithOwnership sets the Ownership field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Ownership field is set to the value of the last call.
+func (b *ObjectStatusApplyConfiguration) WithOwnership(value apiv1.ObjectOwnership) *ObjectStatusApplyConfiguration {
+	b.Ownership = &value
+	return b
+}
+
+// WithDeletion sets the Deletion field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Deletion field is set to the value of the last call.
+func (b *ObjectStatusApplyConfiguration) WithDeletion(value apiv1.ObjectDeletion) *ObjectStatusApplyConfiguration {
+	b.Deletion = &value
+	return b
+}
+
+// WithValidationErrors adds the given value to the ValidationErrors field in the declarative configuration
+// and returns the receiver, so that objects can be build by chaining "With" function invocations.
+// If called multiple times, values provided by each call will be appended to the ValidationErrors field.
+func (b *ObjectStatusApplyConfiguration) WithValidationErrors(values ...string) *ObjectStatusApplyConfiguration {
+	for i := range values {
+		b.ValidationErrors = append(b.ValidationErrors, values[i])
 	}
 	return b
 }

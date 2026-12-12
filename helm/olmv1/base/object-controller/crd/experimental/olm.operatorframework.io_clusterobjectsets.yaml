@@ -709,8 +709,8 @@ spec:
                     - False with reason ObjectsNotReady: one or more objects are still being applied or have not yet passed their readiness probes during rollout.
                     - False with reason Superseded: one or more objects have been adopted by a newer revision of the object set.
                     - False with reason ObjectCollision: one or more objects are controlled by another owner, or are unowned while collision protection prevents adoption, so this revision cannot take ownership of them.
-                    - False with reason PreconditionsNotMet: a precondition for applying the revision is not yet satisfied (a referenced Secret is mutable or has invalid or changed content, or a preflight dry-run was rejected, e.g. an immutable field, a conflicting object, or RBAC/dependency CRDs not yet propagated); the revision keeps retrying and recovers once the precondition is met.
-                    - False with reason InvalidSpecification: the revision spec is invalid (a malformed revision/phase object or progression probe) and requires a spec change to proceed.
+                    - False with reason PreconditionsNotMet: a precondition for applying the revision is not yet satisfied (a referenced Secret is mutable or has invalid or changed content, a revision-wide preflight check was rejected, or a phase's preflight dry-run was rejected because RBAC or dependency CRDs have not yet propagated or a dependency such as the target namespace does not exist yet); the revision keeps retrying and recovers once the precondition is met.
+                    - False with reason InvalidSpecification: the revision spec is invalid (a malformed revision/phase object or progression probe, or a phase's preflight dry-run was rejected permanently, e.g. a schema violation or an immutable field) and requires a spec change to proceed.
                     - False with reason Archiving: the revision is being archived and its owned objects are still being torn down.
                     - False with reason Archived: the revision has been archived and its objects have been torn down.
 
@@ -826,14 +826,17 @@ spec:
                   different content. Each entry covers all fully-resolved object
                   manifests within a phase, making it source-agnostic.
                 items:
-                  description: ObservedPhase records the observed content digest of
-                    a resolved phase.
+                  description: |-
+                    ObservedPhase reports a phase's current lifecycle state and sparse
+                    diagnostics together with its pinned content digest and historical
+                    completion.
                   properties:
                     completedAt:
                       description: |-
-                        completedAt is the timestamp when this phase first became Ready.
-                        Set once and never modified. Nil means the phase has never been
-                        Ready.
+                        completedAt is the timestamp when this phase was first observed Ready.
+                        Omitted until that observation. Once recorded, it cannot change or be
+                        removed, even if the phase later fails its progression probes or is
+                        superseded.
                       format: date-time
                       type: string
                       x-kubernetes-validations:
@@ -853,16 +856,18 @@ spec:
                       - message: digest must be in the format '<algorithm>:<hex>'
                         rule: self.matches('^[a-z0-9]+:[a-f0-9]+$')
                     lastTransitionTime:
-                      description: lastTransitionTime is the last time the phase transitioned
-                        from one status to another.
+                      description: |-
+                        lastTransitionTime is the timestamp when the current status was first
+                        reported or last changed. Changes to message alone do not update this
+                        timestamp.
                       format: date-time
                       type: string
                     message:
                       description: |-
-                        message is a phase-level message providing context about the
-                        current status (e.g. a validation error for InvalidSpecification
-                        phases, or a summary for Pending phases). At most 1024 characters;
-                        longer messages are truncated by the controller.
+                        message provides human-readable context, such as a phase-wide validation
+                        failure or the reason a phase is waiting. Consumers must not parse this
+                        message. At most 1024 characters; longer messages are truncated by the
+                        controller.
                       maxLength: 1024
                       minLength: 1
                       type: string
@@ -878,101 +883,210 @@ spec:
                         rule: '!format.dns1123Label().validate(self).hasValue()'
                     objectDetails:
                       description: |-
-                        objectDetails lists objects in this phase that are not yet
-                        complete. For Reconciling, Pending, and Stabilizing phases, this
-                        includes probe failures, collisions, creation/update errors, and
-                        any other condition preventing completion. For Archiving phases,
-                        this lists objects still awaiting deletion. Each entry identifies
-                        the object and carries failure messages. Empty when status is
-                        Ready, Superseded, Archived, or Unknown. The list may contain at
-                        most 50 entries, matching the maximum number of objects per phase.
+                        objectDetails reports per-object facts for objects with current problems or
+                        notable ownership; it is not a full object inventory. An object is listed
+                        when it fails preflight validation or has progression probes that are not
+                        passing, except in phases waiting for an earlier phase. Objects are also
+                        listed when this ClusterObjectSet cannot take ownership of them (even in
+                        waiting phases), when a newer ClusterObjectSet has adopted them, or when
+                        they await deletion in the active teardown phase. Entries are removed when
+                        those facts no longer apply.
+                        At most 50 entries, matching the maximum number of objects per phase.
                       items:
-                        description: ObjectStatus identifies a managed object and
-                          its failure messages.
+                        description: |-
+                          ObjectStatus reports observed facts about an object with current problems or
+                          notable ownership. The object may be missing or controlled by a conflicting
+                          owner; it is not necessarily managed by this ClusterObjectSet. At least one of
+                          probeResults, ownership, deletion, or validationErrors is set.
                         properties:
-                          group:
+                          deletion:
                             description: |-
-                              group is the API group of the object (empty string for core
-                              resources). At most 253 characters (DNS subdomain max).
-                            maxLength: 253
-                            minLength: 1
+                              deletion reports the object's teardown state:
+                                - AwaitingDeletion: the object is owned by this ClusterObjectSet, has been
+                                  requested for deletion, and is not yet gone from the cluster.
+
+                              Omitted when the object is not being torn down.
+                            enum:
+                            - AwaitingDeletion
                             type: string
-                            x-kubernetes-validations:
-                            - message: 'the value must be a valid DNS subdomain: lowercase
-                                alphanumeric characters, hyphens, and dots, starting
-                                and ending with an alphanumeric character.'
-                              rule: '!format.dns1123Subdomain().validate(self).hasValue()'
-                          messages:
+                          object:
                             description: |-
-                              messages lists the failure reasons for this object. The maximum
-                              of 18 entries accounts for up to 16 assertion probe failures,
-                              one collision message, and one message to note truncation if necessary.
-                              Each message is at most 1024 characters; longer messages are truncated
-                              by the controller.
+                              object identifies the object by apiVersion, kind, namespace, and name,
+                              matching the declared object manifest.
+                            properties:
+                              apiVersion:
+                                description: |-
+                                  apiVersion is the API version of the object, for example "v1" or
+                                  "apps/v1". It matches the apiVersion of the declared object manifest.
+                                maxLength: 317
+                                minLength: 1
+                                type: string
+                                x-kubernetes-validations:
+                                - message: apiVersion must be a version or group/version
+                                  rule: self.matches('^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[a-z]([-a-z0-9]*[a-z0-9])?$')
+                              kind:
+                                description: |-
+                                  kind is the kind of the object, for example "ConfigMap". It matches the
+                                  kind of the declared object manifest.
+                                maxLength: 63
+                                minLength: 1
+                                type: string
+                                x-kubernetes-validations:
+                                - message: kind must start with a letter and contain
+                                    only letters, digits, or hyphens, ending with
+                                    an alphanumeric character
+                                  rule: self.matches('^[a-zA-Z]([-a-zA-Z0-9]*[a-zA-Z0-9])?$')
+                              name:
+                                description: |-
+                                  name is the name of the object. Must be between 1 and 253
+                                  characters (DNS subdomain max).
+                                maxLength: 253
+                                minLength: 1
+                                type: string
+                                x-kubernetes-validations:
+                                - message: 'name must be a valid object name: it may
+                                    not be ''.'' or ''..'' or contain ''/'' or ''%'''
+                                  rule: self != "." && self != ".." && !self.contains("/")
+                                    && !self.contains("%")
+                              namespace:
+                                description: |-
+                                  namespace is the namespace of the object. Omitted for cluster-scoped
+                                  resources. At most 63 characters (DNS label max).
+                                maxLength: 63
+                                minLength: 1
+                                type: string
+                                x-kubernetes-validations:
+                                - message: the value must consist of only lowercase
+                                    alphanumeric characters and hyphens, and must
+                                    start and end with an alphanumeric character.
+                                  rule: '!format.dns1123Label().validate(self).hasValue()'
+                            required:
+                            - apiVersion
+                            - kind
+                            - name
+                            type: object
+                          ownership:
+                            description: |-
+                              ownership reports when this ClusterObjectSet does not control the object:
+                                - Colliding: the object exists but this ClusterObjectSet cannot take
+                                  ownership of it under the configured collision protection policy.
+                                - Superseded: the object is controlled by another ClusterObjectSet in the
+                                  same group with a higher .spec.revision.
+
+                              Omitted when this ClusterObjectSet controls the object.
+                            enum:
+                            - Colliding
+                            - Superseded
+                            type: string
+                          probeResults:
+                            description: |-
+                              probeResults lists the object's progression probe results that are not passing,
+                              keyed by probe type. Probes of objects in phases that are waiting for an
+                              earlier phase are not reported. At most 8 entries.
+                            items:
+                              description: ObjectProbeResult reports a progression
+                                probe result that is not passing.
+                              properties:
+                                messages:
+                                  description: |-
+                                    messages provides bounded human-readable explanations of the result.
+                                    Consumers must not parse these messages. Messages describe an aggregate
+                                    result; their number is not the number of failed assertions.
+                                  items:
+                                    maxLength: 1024
+                                    minLength: 1
+                                    type: string
+                                  maxItems: 18
+                                  type: array
+                                  x-kubernetes-list-type: atomic
+                                status:
+                                  description: |-
+                                    status is the probe result:
+                                      - False: the probe evaluated to false.
+                                      - Unknown: the probe result could not be determined, for example because
+                                        the object's status has not yet been reported or is outdated.
+                                  enum:
+                                  - "False"
+                                  - Unknown
+                                  type: string
+                                type:
+                                  description: |-
+                                    type is the probe type, for example "Progress", the aggregate of the
+                                    ClusterObjectSet's progression probes that apply to the object.
+                                  maxLength: 63
+                                  minLength: 1
+                                  type: string
+                              required:
+                              - status
+                              - type
+                              type: object
+                            maxItems: 8
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - type
+                            x-kubernetes-list-type: map
+                          validationErrors:
+                            description: |-
+                              validationErrors contains human-readable explanations of why the object
+                              failed preflight validation. Consumers must not parse these messages.
+                              Omitted when the object has no reportable preflight errors, including
+                              when the phase is waiting for an earlier phase.
                             items:
                               maxLength: 1024
                               minLength: 1
                               type: string
                             maxItems: 18
+                            minItems: 1
                             type: array
                             x-kubernetes-list-type: atomic
-                          name:
-                            description: |-
-                              name is the name of the object. Must be between 1 and 253
-                              characters (DNS subdomain max).
-                            maxLength: 253
-                            minLength: 1
-                            type: string
-                            x-kubernetes-validations:
-                            - message: 'name must be a valid object name: it may not
-                                be ''.'' or ''..'' or contain ''/'' or ''%'''
-                              rule: self != "." && self != ".." && !self.contains("/")
-                                && !self.contains("%")
-                          namespace:
-                            description: |-
-                              namespace is the namespace of the object. Empty for cluster-scoped
-                              resources. At most 253 characters (DNS subdomain max).
-                            maxLength: 253
-                            minLength: 1
-                            type: string
-                            x-kubernetes-validations:
-                            - message: the value must consist of only lowercase alphanumeric
-                                characters and hyphens, and must start and end with
-                                an alphanumeric character.
-                              rule: '!format.dns1123Label().validate(self).hasValue()'
-                          resource:
-                            description: |-
-                              resource is the lowercase, plural resource type of the object
-                              (for example, "pods" or "configmaps"). Must be between 1 and 63
-                              characters.
-                            maxLength: 63
-                            minLength: 1
-                            type: string
-                            x-kubernetes-validations:
-                            - message: the value must consist of only lowercase alphanumeric
-                                characters and hyphens, must start with a letter,
-                                and must end with an alphanumeric character.
-                              rule: '!format.dns1035Label().validate(self).hasValue()'
                         required:
-                        - name
-                        - resource
+                        - object
                         type: object
+                        x-kubernetes-validations:
+                        - message: at least one of probeResults, ownership, deletion,
+                            or validationErrors must be set
+                          rule: has(self.probeResults) || has(self.ownership) || has(self.deletion)
+                            || has(self.validationErrors)
                       maxItems: 50
                       type: array
                       x-kubernetes-list-type: atomic
                     status:
                       description: |-
-                        status is the current state of this phase in the rollout. Must be one of
-                        InvalidSpecification, PreconditionsNotMet, Pending, Reconciling,
-                        Stabilizing, Ready, Unknown, Superseded, Archiving, or Archived.
+                        status summarizes the current lifecycle state of this phase:
+                          - Unknown: no usable evaluation of the phase exists yet.
+                          - Pending: application is waiting for an earlier phase, or teardown is
+                            waiting for a later phase.
+                          - Stabilizing: all objects are synced to this ClusterObjectSet, but at least one
+                            progression-probe result is false or unknown.
+                          - Ready: all objects are synced to this ClusterObjectSet and pass their
+                            progression probes, if any are defined.
+                          - PreconditionsNotMet: a precondition for applying the phase is not yet
+                            satisfied, for example a rejected preflight dry-run; the ClusterObjectSet
+                            keeps retrying and recovers once the precondition is met.
+                          - InvalidSpecification: the phase's declared content is malformed;
+                            correcting the configuration requires creating a replacement
+                            ClusterObjectSet.
+                          - ObjectCollision: one or more objects are controlled by another
+                            owner, or are unowned while collision protection prevents adoption,
+                            so this ClusterObjectSet cannot take ownership of them.
+                          - Superseded: at least one object is controlled by another
+                            ClusterObjectSet in the same group with a higher .spec.revision.
+                          - Archiving: this is the active teardown phase and owned objects remain to be removed.
+                          - Archived: this ClusterObjectSet's teardown responsibility for the phase is complete;
+                            objects adopted by newer ClusterObjectSets may still exist.
+
+                        Superseded does not imply that progression probes pass. Failing or unknown
+                        probes may still prevent later phases from advancing.
+                        PreconditionsNotMet, InvalidSpecification, and ObjectCollision statuses
+                        do not imply a terminal failure or a fixed retry policy.
                       enum:
-                      - InvalidSpecification
-                      - PreconditionsNotMet
+                      - Unknown
                       - Pending
-                      - Reconciling
                       - Stabilizing
                       - Ready
-                      - Unknown
+                      - PreconditionsNotMet
+                      - InvalidSpecification
+                      - ObjectCollision
                       - Superseded
                       - Archiving
                       - Archived
