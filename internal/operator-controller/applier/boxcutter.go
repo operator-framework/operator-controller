@@ -416,10 +416,10 @@ var (
 					Kind:  "Namespace",
 				})).
 			WithAssertions(ocv1ac.Assertion().
-				WithType(ocv1.ProbeTypeFieldValue).
-				WithFieldValue(ocv1ac.FieldValueProbe().
-					WithFieldPath("status.phase").
-					WithValue(string(corev1.NamespaceActive)))),
+				WithType(ocv1.ProbeTypeCEL).
+				WithCEL(ocv1ac.ProbeCELSpec().
+					WithRule(fmt.Sprintf("has(self.status) && has(self.status.phase) && self.status.phase == '%s'", corev1.NamespaceActive)).
+					WithMessage("Namespace is not yet Active"))),
 		// PVC probe; asserts that the PVC is in "Bound" phase
 		ocv1ac.ProgressionProbe().
 			WithSelector(ocv1ac.ObjectSelector().
@@ -429,10 +429,10 @@ var (
 					Kind:  "PersistentVolumeClaim",
 				})).
 			WithAssertions(ocv1ac.Assertion().
-				WithType(ocv1.ProbeTypeFieldValue).
-				WithFieldValue(ocv1ac.FieldValueProbe().
-					WithFieldPath("status.phase").
-					WithValue(string(corev1.ClaimBound)))),
+				WithType(ocv1.ProbeTypeCEL).
+				WithCEL(ocv1ac.ProbeCELSpec().
+					WithRule(fmt.Sprintf("has(self.status) && has(self.status.phase) && self.status.phase == '%s'", corev1.ClaimBound)).
+					WithMessage("PersistentVolumeClaim is not yet Bound"))),
 		// StatefulSet probe
 		ocv1ac.ProgressionProbe().WithSelector(
 			ocv1ac.ObjectSelector().WithType(ocv1.SelectorTypeGroupKind).
@@ -467,12 +467,15 @@ var (
 						WithStatus(string(corev1.ConditionTrue)))
 
 	// replicasUpdatedAssertion checks if status.updatedReplicas == status.replicas.
-	// Works for StatefulSets, Deployments and ReplicaSets.
+	// Works for StatefulSets and Deployments.
+	// status.replicas and status.updatedReplicas carry omitempty and are absent from
+	// the serialized status when 0 (e.g. a workload scaled to zero), so missing values
+	// are defaulted to 0 to avoid reporting a scaled-to-zero workload as never-progressed.
 	replicasUpdatedAssertion = ocv1ac.Assertion().
-					WithType(ocv1.ProbeTypeFieldsEqual).
-					WithFieldsEqual(ocv1ac.FieldsEqualProbe().
-						WithFieldA("status.updatedReplicas").
-						WithFieldB("status.replicas"))
+					WithType(ocv1.ProbeTypeCEL).
+					WithCEL(ocv1ac.ProbeCELSpec().
+						WithRule("has(self.status) && (has(self.status.replicas) ? self.status.replicas : 0) == (has(self.status.updatedReplicas) ? self.status.updatedReplicas : 0)").
+						WithMessage("updated replicas do not yet match the desired replica count"))
 )
 
 func splitManifestDocuments(file string) []string {
