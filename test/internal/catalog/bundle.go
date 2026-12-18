@@ -489,7 +489,7 @@ func readBundleDir(dir string) (map[string][]byte, error) {
 		if err != nil {
 			return err
 		}
-		data, err := os.ReadFile(path)
+		data, err := os.ReadFile(path) //nolint:gosec // G122: walk over known test catalog fixture directories
 		if err != nil {
 			return err
 		}
