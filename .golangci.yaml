@@ -49,6 +49,13 @@ linters:
       - common-false-positives
       - legacy
       - std-error-handling
+    rules:
+      # Dev-only codegen CLIs intentionally consume maintainer-supplied
+      # paths, URLs, and log content; gosec taint-analysis findings in
+      # these tools are by design, not vulnerabilities.
+      - path: ^hack/tools/
+        linters:
+          - gosec
     paths:
       - third_party$
       - builtin$
