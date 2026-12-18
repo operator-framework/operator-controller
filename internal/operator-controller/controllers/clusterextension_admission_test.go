@@ -337,8 +337,8 @@ func TestClusterExtensionAdmissionNamespaceImmutability(t *testing.T) {
 				},
 			},
 			Namespace: ns,
-			ServiceAccount: ocv1.ServiceAccountReference{ //nolint:staticcheck // deprecated field used in test
-				Name: "default",
+			ServiceAccount: ocv1.ServiceAccountReference{ //nolint:staticcheck // deprecated spec field used in test
+				Name: "default", //nolint:staticcheck // deprecated field used in test
 			},
 		}
 	}
@@ -497,8 +497,8 @@ func TestClusterExtensionAdmissionServiceAccount(t *testing.T) {
 					},
 				},
 				Namespace: "default",
-				ServiceAccount: ocv1.ServiceAccountReference{ //nolint:staticcheck // testing deprecated field
-					Name: tc.serviceAccount,
+				ServiceAccount: ocv1.ServiceAccountReference{ //nolint:staticcheck // testing deprecated spec field
+					Name: tc.serviceAccount, //nolint:staticcheck // testing deprecated field
 				},
 			}))
 			if tc.errMsg == "" {
