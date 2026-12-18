@@ -254,7 +254,7 @@ func (c *ClusterObjectSetReconciler) reconcile(ctx context.Context, cos *ocv1.Cl
 	// the dry-run can be rejected for reasons that clear without a spec change (e.g. RBAC
 	// or a dependency CRD still propagating), and those inputs are not watched.
 	if verr := rres.GetValidationError(); verr != nil {
-		l.Error(fmt.Errorf("%w", verr), "preflight validation failed, retrying after 10s")
+		l.Error(fmt.Errorf("%w", *verr), "preflight validation failed, retrying after 10s")
 		markAsNotReady(cos, ocv1.ClusterObjectSetReasonPreconditionsNotMet, fmt.Sprintf("A preflight check rejected the revision: %v.", verr))
 		return ctrl.Result{RequeueAfter: validationRetryInterval}, nil
 	}
@@ -277,7 +277,7 @@ func (c *ClusterObjectSetReconciler) reconcile(ctx context.Context, cos *ocv1.Cl
 				l.V(1).Info("ignoring paused phase preflight validation error while an earlier phase rolls out", "phase", pres.GetName(), "err", verr.Error())
 				continue
 			}
-			l.Error(fmt.Errorf("%w", verr), "phase preflight validation failed, retrying after 10s", "phase", pres.GetName())
+			l.Error(fmt.Errorf("%w", *verr), "phase preflight validation failed, retrying after 10s", "phase", pres.GetName())
 			markAsNotReady(cos, ocv1.ClusterObjectSetReasonPreconditionsNotMet, fmt.Sprintf("A preflight check rejected phase %q: %v.", pres.GetName(), verr))
 			return ctrl.Result{RequeueAfter: validationRetryInterval}, nil
 		}
