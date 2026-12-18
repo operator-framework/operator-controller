@@ -614,9 +614,10 @@ const maxBadValueBytes = 64
 // empty string if the metadata is valid.
 func validateTemplateMetadata(md ocv1.ClusterObjectDeploymentTemplateMetadata) string {
 	base := field.NewPath("spec", "template", "metadata")
-	var errs field.ErrorList
-	errs = append(errs, metav1validation.ValidateLabels(md.Labels, base.Child("labels"))...)
-	errs = append(errs, apivalidation.ValidateAnnotations(md.Annotations, base.Child("annotations"))...)
+	errs := append(
+		metav1validation.ValidateLabels(md.Labels, base.Child("labels")),
+		apivalidation.ValidateAnnotations(md.Annotations, base.Child("annotations"))...,
+	)
 	if len(errs) == 0 {
 		return ""
 	}
