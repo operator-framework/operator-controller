@@ -140,6 +140,32 @@ func TestDeleteReadOnlyRecursive(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
+func TestSetModeRecursiveEdgeCases(t *testing.T) {
+	tempDir := t.TempDir()
+
+	t.Log("A missing path is tolerated")
+	require.NoError(t, SetReadOnlyRecursive(filepath.Join(tempDir, "does-not-exist")))
+
+	t.Log("A symlink root is not followed")
+	targetPath := filepath.Join(tempDir, "target")
+	// nolint:gosec
+	require.NoError(t, os.WriteFile(targetPath, []byte("something"), 0644))
+	symlinkPath := filepath.Join(tempDir, "symlink")
+	require.NoError(t, os.Symlink(targetPath, symlinkPath))
+	require.NoError(t, SetReadOnlyRecursive(symlinkPath))
+	stat, err := os.Stat(targetPath)
+	require.NoError(t, err)
+	require.Equal(t, fs.FileMode(0644), stat.Mode().Perm())
+
+	t.Log("A regular file root has its mode set")
+	filePath := filepath.Join(tempDir, "file")
+	require.NoError(t, os.WriteFile(filePath, []byte("test"), ownerWritableFileMode))
+	require.NoError(t, SetReadOnlyRecursive(filePath))
+	stat, err = os.Stat(filePath)
+	require.NoError(t, err)
+	require.Equal(t, ownerReadOnlyFileMode, stat.Mode().Perm())
+}
+
 func TestGetDirectoryModTime(t *testing.T) {
 	tempDir := t.TempDir()
 	unpackPath := filepath.Join(tempDir, "myimage")

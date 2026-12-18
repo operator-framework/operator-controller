@@ -34,10 +34,10 @@ func CheckForUnexpectedFieldChange(a, b metav1.Object) bool {
 	bVal := reflect.ValueOf(b)
 
 	// Handle pointer types
-	if aVal.Kind() == reflect.Ptr {
+	if aVal.Kind() == reflect.Pointer {
 		aVal = aVal.Elem()
 	}
-	if bVal.Kind() == reflect.Ptr {
+	if bVal.Kind() == reflect.Pointer {
 		bVal = bVal.Elem()
 	}
 
