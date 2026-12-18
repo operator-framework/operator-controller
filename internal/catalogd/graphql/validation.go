@@ -17,7 +17,6 @@ type queryComplexity struct {
 	aliases   int
 	fields    int
 	fragments map[string]*ast.FragmentDefinition
-	visited   map[string]bool
 }
 
 // ValidateQueryComplexity parses the query AST and rejects it if it exceeds
@@ -38,9 +37,7 @@ func ValidateQueryComplexity(query string) error {
 	}
 	for _, def := range doc.Definitions {
 		if op, ok := def.(*ast.OperationDefinition); ok {
-			// Reset per operation so shared fragments are counted for each operation.
-			c.visited = make(map[string]bool)
-			if err := c.walkSelectionSet(op.SelectionSet, 1); err != nil {
+			if err := c.walkSelectionSet(op.SelectionSet, 1, make(map[string]bool)); err != nil {
 				return err
 			}
 		}
@@ -48,7 +45,11 @@ func ValidateQueryComplexity(query string) error {
 	return nil
 }
 
-func (c *queryComplexity) walkSelectionSet(ss *ast.SelectionSet, depth int) error {
+// walkSelectionSet counts the fields and aliases in ss. visited holds the
+// fragments already spread at this level of the response: like the executor,
+// a fragment is expanded once per level, and again under every field that
+// spreads it.
+func (c *queryComplexity) walkSelectionSet(ss *ast.SelectionSet, depth int, visited map[string]bool) error {
 	if ss == nil {
 		return nil
 	}
@@ -69,21 +70,21 @@ func (c *queryComplexity) walkSelectionSet(ss *ast.SelectionSet, depth int) erro
 					return fmt.Errorf("query exceeds maximum alias count of %d", maxQueryAliases)
 				}
 			}
-			if err := c.walkSelectionSet(s.SelectionSet, depth+1); err != nil {
+			if err := c.walkSelectionSet(s.SelectionSet, depth+1, make(map[string]bool)); err != nil {
 				return err
 			}
 		case *ast.InlineFragment:
-			if err := c.walkSelectionSet(s.SelectionSet, depth+1); err != nil {
+			if err := c.walkSelectionSet(s.SelectionSet, depth+1, visited); err != nil {
 				return err
 			}
 		case *ast.FragmentSpread:
 			name := s.Name.Value
-			if c.visited[name] {
+			if visited[name] {
 				continue
 			}
-			c.visited[name] = true
+			visited[name] = true
 			if frag, ok := c.fragments[name]; ok {
-				if err := c.walkSelectionSet(frag.SelectionSet, depth+1); err != nil {
+				if err := c.walkSelectionSet(frag.SelectionSet, depth+1, visited); err != nil {
 					return err
 				}
 			}
