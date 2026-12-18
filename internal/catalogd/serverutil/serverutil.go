@@ -110,7 +110,7 @@ func (r *catalogServerRunnable) Start(ctx context.Context) error {
 	// Signal readiness before blocking on Serve so the readiness probe passes promptly.
 	close(r.ready)
 
-	go func() {
+	go func() { //nolint:gosec // G118: the parent ctx is already cancelled when this goroutine runs; a fresh background ctx with timeout is required for graceful shutdown
 		<-ctx.Done()
 		shutdownCtx := context.Background()
 		if r.shutdownTimeout > 0 {
