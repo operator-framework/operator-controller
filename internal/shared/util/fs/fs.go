@@ -76,6 +76,12 @@ func setModeRecursive(path string, fileMode os.FileMode, dirMode os.FileMode) er
 		return fmt.Errorf("refusing to change ownership of file %q with type %v", path, typ.String())
 	}
 
+	// Set the root's mode by path: resolving "." through the opened root
+	// requires the search bit, which a read-only root lacks.
+	if err := os.Chmod(path, dirMode); err != nil {
+		return err
+	}
+
 	// Anchor the walk to the directory via os.Root: every path resolution
 	// happens inside the opened tree, so entries swapped for symlinks while
 	// we walk fail resolution instead of letting a chmod escape the tree

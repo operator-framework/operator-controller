@@ -14,12 +14,12 @@ def deploy_cert_manager_if_needed():
 docker_build(
     ref='helper',
     context='.',
-    build_args={'GO_VERSION': '1.26.3'},
+    build_args={'GO_VERSION': '1.27.4', 'DELVE_VERSION': 'v1.28.0'},
     dockerfile_contents='''
 ARG GO_VERSION
 FROM golang:${GO_VERSION}
-ARG GO_VERSION
-RUN CGO_ENABLED=0 go install github.com/go-delve/delve/cmd/dlv@v${GO_VERSION}
+ARG DELVE_VERSION
+RUN CGO_ENABLED=0 go install github.com/go-delve/delve/cmd/dlv@${DELVE_VERSION}
 '''
 )
 
