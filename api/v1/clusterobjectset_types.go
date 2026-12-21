@@ -315,9 +315,7 @@ type Assertion struct {
 }
 
 // ProbeCELSpec uses Common Expression Language (CEL) to probe an object.
-// CEL rules must evaluate to a boolean to be valid. The variable self refers to
-// the live Kubernetes resource described by the enclosing phase-object entry,
-// including its status.
+// CEL rules must evaluate to a boolean to be valid.
 // See:
 // https://kubernetes.io/docs/reference/using-api/cel
 // https://github.com/google/cel-go
