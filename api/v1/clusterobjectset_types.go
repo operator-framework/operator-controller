@@ -624,7 +624,7 @@ type ClusterObjectSetStatus struct {
 	// +optional
 	// +patchStrategy=merge
 	// +patchMergeKey=type
-	Conditions []metav1.Condition `json:"conditions,omitempty" patchStrategy:"merge" patchMergeKey:"type"` //nolint:kubeapilinter // This CRD uses structural list-map validation, not protobuf serialization.
+	Conditions []metav1.Condition `json:"conditions,omitempty" patchStrategy:"merge" patchMergeKey:"type"`
 
 	// objectCounts reports aggregate object counts across all phases.
 	// Values are sums across all observed phases.
