@@ -332,9 +332,6 @@ type ProbeCELSpec struct {
 	// True passes the probe. False fails it and reports message. An evaluation
 	// error, such as an unguarded missing-field access, produces Unknown and reports
 	// the error instead of message.
-	//
-	// See https://kubernetes.io/docs/reference/using-api/cel and
-	// https://github.com/google/cel-go.
 	// +kubebuilder:example="self.metadata.name == \"Hans\""
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=1024
