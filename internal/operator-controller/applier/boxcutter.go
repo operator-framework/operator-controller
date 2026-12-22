@@ -475,7 +475,7 @@ var (
 					WithType(ocv1.ProbeTypeCEL).
 					WithCEL(ocv1ac.ProbeCELSpec().
 						WithRule("has(self.status) && (has(self.status.replicas) ? self.status.replicas : 0) == (has(self.status.updatedReplicas) ? self.status.updatedReplicas : 0)").
-						WithMessage("updated replicas do not yet match the desired replica count"))
+						WithMessage("not all existing replicas have been updated"))
 )
 
 func splitManifestDocuments(file string) []string {
