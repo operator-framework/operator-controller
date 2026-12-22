@@ -187,16 +187,13 @@ A phase only progresses to the next after all of its objects pass readiness prob
 | Certificate (cert-manager) | Condition `Ready` = True |
 | Issuer (cert-manager) | Condition `Ready` = True |
 
-For custom resources or other objects that need tailored checks, you can define custom progression probes in the `spec.progressionProbes` field. These are experimental and support three assertion types:
+For custom resources or other objects that need tailored checks, you can define custom progression probes in the `spec.progressionProbes` field. These are experimental and support two assertion types:
 
 `ConditionEqual`
 :   Checks that an object has a condition of the specified type and status (e.g. `Ready` = `True`).
 
-`FieldsEqual`
-:   Checks that the values at two field paths match (e.g. `spec.replicas` == `status.readyReplicas`).
-
-`FieldValue`
-:   Checks that a field has a specific value (e.g. `status.phase` = `"Bound"`).
+`CEL`
+:   Evaluates a [CEL](https://github.com/google/cel-spec) expression against the object, where `self` is the object being probed. The probe passes when the expression evaluates to `true` (e.g. `self.spec.replicas == self.status.readyReplicas` or `self.status.phase == "Bound"`). A `message` is required and surfaces when the expression evaluates to `false`.
 
 Probes use selectors to target objects by GroupKind or by label. A probe only runs against objects matching its selector — if no objects in a phase match, the probe is considered to have passed.
 

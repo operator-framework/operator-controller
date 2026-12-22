@@ -88,10 +88,6 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &apiv1.ConditionEqualProbeApplyConfiguration{}
 	case v1.SchemeGroupVersion.WithKind("CRDUpgradeSafetyPreflightConfig"):
 		return &apiv1.CRDUpgradeSafetyPreflightConfigApplyConfiguration{}
-	case v1.SchemeGroupVersion.WithKind("FieldsEqualProbe"):
-		return &apiv1.FieldsEqualProbeApplyConfiguration{}
-	case v1.SchemeGroupVersion.WithKind("FieldValueProbe"):
-		return &apiv1.FieldValueProbeApplyConfiguration{}
 	case v1.SchemeGroupVersion.WithKind("ImageSource"):
 		return &apiv1.ImageSourceApplyConfiguration{}
 	case v1.SchemeGroupVersion.WithKind("ObjectCounts"):
