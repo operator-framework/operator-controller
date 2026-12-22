@@ -51,11 +51,6 @@ type ClusterObjectSetContentApplyConfiguration struct {
 	// Manage such policy separately from the generated deployment template.
 	// The CE, COD, and COS controllers write different resources or fields in the normal
 	// install flow, so atomic phases do not create ownership conflicts between them.
-	//
-	// Changing an existing CRD from map-list to atomic-list semantics changes ownership
-	// granularity. Clients that previously managed separate phases can encounter conflicts
-	// and must coordinate ownership of the complete list. These semantics concern the
-	// phase declaration, not the field ownership rules of objects deployed by a revision.
 	Phases []ClusterObjectSetPhaseApplyConfiguration `json:"phases,omitempty"`
 	// progressionProbes is an optional field which provides the ability to define custom readiness probes
 	// for objects defined within phases. As documented in that field, most kubernetes-native objects

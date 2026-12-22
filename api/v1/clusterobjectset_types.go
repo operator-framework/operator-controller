@@ -127,11 +127,6 @@ type ClusterObjectSetContent struct {
 	// The CE, COD, and COS controllers write different resources or fields in the normal
 	// install flow, so atomic phases do not create ownership conflicts between them.
 	//
-	// Changing an existing CRD from map-list to atomic-list semantics changes ownership
-	// granularity. Clients that previously managed separate phases can encounter conflicts
-	// and must coordinate ownership of the complete list. These semantics concern the
-	// phase declaration, not the field ownership rules of objects deployed by a revision.
-	//
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=20
 	// +kubebuilder:validation:XValidation:rule="self.all(phase, self.filter(other, other.name == phase.name).size() == 1)",message="phase names must be unique"
@@ -298,9 +293,7 @@ type Assertion struct {
 }
 
 // ProbeCELSpec uses Common Expression Language (CEL) to probe an object.
-// CEL rules must evaluate to a boolean to be valid. The variable self refers to
-// the live Kubernetes resource described by the enclosing phase-object entry,
-// including its status.
+// CEL rules must evaluate to a boolean to be valid.
 // See:
 // https://kubernetes.io/docs/reference/using-api/cel
 // https://github.com/google/cel-go
@@ -317,9 +310,6 @@ type ProbeCELSpec struct {
 	// True passes the probe. False fails it and reports message. An evaluation
 	// error, such as an unguarded missing-field access, produces Unknown and reports
 	// the error instead of message.
-	//
-	// See https://kubernetes.io/docs/reference/using-api/cel and
-	// https://github.com/google/cel-go.
 	// +kubebuilder:example="self.metadata.name == \"Hans\""
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=1024
@@ -568,7 +558,7 @@ type ClusterObjectSetStatus struct {
 	// +optional
 	// +patchStrategy=merge
 	// +patchMergeKey=type
-	Conditions []metav1.Condition `json:"conditions,omitempty" patchStrategy:"merge" patchMergeKey:"type"` //nolint:kubeapilinter // This CRD uses structural list-map validation, not protobuf serialization.
+	Conditions []metav1.Condition `json:"conditions,omitempty" patchStrategy:"merge" patchMergeKey:"type"`
 
 	// objectCounts reports aggregate object counts across all phases.
 	// Values are sums across all observed phases.

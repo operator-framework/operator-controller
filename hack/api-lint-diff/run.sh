@@ -85,6 +85,8 @@ linters:
             - nonpointerstructs
             - nophase
           lintersConfig:
+            conditions:
+              useProtobuf: Ignore
             optionalfields:
               pointers:
                 preference: WhenRequired

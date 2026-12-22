@@ -22,9 +22,7 @@ package v1
 // with apply.
 //
 // ProbeCELSpec uses Common Expression Language (CEL) to probe an object.
-// CEL rules must evaluate to a boolean to be valid. The variable self refers to
-// the live Kubernetes resource described by the enclosing phase-object entry,
-// including its status.
+// CEL rules must evaluate to a boolean to be valid.
 // See:
 // https://kubernetes.io/docs/reference/using-api/cel
 // https://github.com/google/cel-go
@@ -41,9 +39,6 @@ type ProbeCELSpecApplyConfiguration struct {
 	// True passes the probe. False fails it and reports message. An evaluation
 	// error, such as an unguarded missing-field access, produces Unknown and reports
 	// the error instead of message.
-	//
-	// See https://kubernetes.io/docs/reference/using-api/cel and
-	// https://github.com/google/cel-go.
 	Rule *string `json:"rule,omitempty"`
 	// message is the human-readable explanation reported only when rule evaluates
 	// to False. Evaluation errors produce Unknown and report the error instead.
