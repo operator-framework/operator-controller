@@ -1,4 +1,5 @@
 {{- if include "objectController.enabled" . }}
+{{- $metricsTLS := or .Values.options.certManager.enabled .Values.options.objectController.metricsTLS.enabled }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -25,9 +26,8 @@ spec:
       annotations:
         kubectl.kubernetes.io/default-container: manager
         {{- include "olmv1.annotations" . | nindent 8 }}
-        {{- if .Values.options.openshift.enabled }}
-        target.workload.openshift.io/management: '{"effect": "PreferredDuringScheduling"}'
-        openshift.io/required-scc: privileged
+        {{- with omit (.Values.options.objectController.deployment.podAnnotations | default dict) "kubectl.kubernetes.io/default-container" "olm.operatorframework.io/feature-set" }}
+        {{- toYaml . | nindent 8 }}
         {{- end }}
       labels:
         app.kubernetes.io/name: object-controller
@@ -49,13 +49,13 @@ spec:
             {{- if .Values.options.profiling.enabled }}
             - --pprof-bind-address=:6060
             {{- end }}
-            {{- if or .Values.options.certManager.enabled .Values.options.openshift.enabled }}
+            {{- if $metricsTLS }}
             - --metrics-bind-address=:8443
             - --tls-cert=/var/certs/tls.crt
             - --tls-key=/var/certs/tls.key
             {{- end }}
-            {{- if .Values.options.openshift.enabled }}
-            - --v=${LOG_VERBOSITY}
+            {{- with .Values.options.objectController.deployment.logVerbosity }}
+            - {{ printf "--v=%v" . | quote }}
             {{- end }}
             {{- if .Values.options.e2e.enabled }}
             - --tls-profile=modern
@@ -87,9 +87,9 @@ spec:
             requests:
               cpu: 10m
               memory: 64Mi
-          {{- if or .Values.options.certManager.enabled .Values.options.openshift.enabled .Values.options.e2e.enabled }}
+          {{- if or $metricsTLS .Values.options.e2e.enabled }}
           volumeMounts:
-            {{- if or .Values.options.certManager.enabled .Values.options.openshift.enabled }}
+            {{- if $metricsTLS }}
             - name: object-controller-certs
               mountPath: /var/certs
               readOnly: true
@@ -103,9 +103,9 @@ spec:
           {{- toYaml . | nindent 10 }}
           {{- end }}
       serviceAccountName: object-controller-controller-manager
-      {{- if or .Values.options.certManager.enabled .Values.options.openshift.enabled .Values.options.e2e.enabled }}
+      {{- if or $metricsTLS .Values.options.e2e.enabled }}
       volumes:
-        {{- if or .Values.options.certManager.enabled .Values.options.openshift.enabled }}
+        {{- if $metricsTLS }}
         - name: object-controller-certs
           secret:
             secretName: object-controller-cert

@@ -10,6 +10,14 @@ options:
       image: quay.io/operator-framework/object-controller:devel
       replicas: 1
       extraArguments: []
+      logVerbosity: ""
+      podAnnotations: {}
+    metricsTLS:
+      # Enable HTTPS metrics using the object-controller-cert Secret.
+      # A cert-manager install enables HTTPS metrics automatically.
+      enabled: false
+    service:
+      annotations: {}
     podDisruptionBudget:
       enabled: true
       minAvailable: 1
@@ -19,6 +27,15 @@ options:
       image: quay.io/operator-framework/operator-controller:devel
       replicas: 1
       extraArguments: []
+      extraEnv: []
+      # Additional arguments and mounts for externally supplied TLS, used when cert-manager is disabled.
+      externalTLS:
+        extraArguments: []
+        volumeMounts: []
+        volumes: []
+      podAnnotations: {}
+    service:
+      annotations: {}
     features:
       enabled:
         - WebhookProviderCertManager
@@ -37,6 +54,20 @@ options:
       image: quay.io/operator-framework/catalogd:devel
       replicas: 1
       extraArguments: []
+      extraEnv: []
+      # Additional arguments and mounts for externally supplied TLS, used when cert-manager is disabled.
+      externalTLS:
+        extraArguments: []
+        volumeMounts: []
+        volumes: []
+      podAnnotations: {}
+    service:
+      annotations: {}
+    webhook:
+      annotations: {}
+    rbac:
+      # Additional policy rules appended to the catalogd ClusterRole.
+      extraRules: []
     features:
       enabled: []
       disabled:
@@ -52,16 +83,16 @@ options:
     enabled: false
   tilt:
     enabled: false
-  openshift:
-    enabled: false
-    catalogs:
-      version: v4.20
   # This can be one of: standard or experimental
   featureSet: standard
 # The set of namespaces
 namespaces:
   olmv1:
     name: olmv1-system
+    annotations: {}
+    labels: {}
+    # Kubernetes Pod Security Admission profile (privileged, baseline, or restricted).
+    podSecurityProfile: restricted
   certManager:
     name: cert-manager
 # Common deployment values for all controllers

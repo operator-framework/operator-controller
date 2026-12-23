@@ -1,4 +1,6 @@
 {{- if .Values.options.operatorController.enabled }}
+{{- $deployment := .Values.options.operatorController.deployment }}
+{{- $externalTLS := $deployment.externalTLS | default dict }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -25,9 +27,8 @@ spec:
       annotations:
         kubectl.kubernetes.io/default-container: manager
         {{- include "olmv1.annotations" . | nindent 8 }}
-        {{- if .Values.options.openshift.enabled }}
-        target.workload.openshift.io/management: '{"effect": "PreferredDuringScheduling"}'
-        openshift.io/required-scc: privileged
+        {{- with omit (.Values.options.operatorController.deployment.podAnnotations | default dict) "kubectl.kubernetes.io/default-container" "olm.operatorframework.io/feature-set" }}
+        {{- toYaml . | nindent 8 }}
         {{- end }}
       labels:
         app.kubernetes.io/name: operator-controller
@@ -61,27 +62,24 @@ spec:
             - --tls-key=/var/certs/tls.key
             - --catalogd-cas-dir=/var/ca-certs
             - --pull-cas-dir=/var/ca-certs
-            {{- else if .Values.options.openshift.enabled }}
-            - --tls-cert=/var/certs/tls.crt
-            - --tls-key=/var/certs/tls.key
-            - --catalogd-cas-dir=/var/ca-certs
-            - --v=${LOG_VERBOSITY}
-            - --global-pull-secret=openshift-config/pull-secret
+            {{- else }}
+            {{- range $externalTLS.extraArguments }}
+            - {{ . | quote }}
+            {{- end }}
             {{- end }}
             {{- if .Values.options.e2e.enabled }}
             - --tls-profile=modern
             {{- end }}
           command:
             - /operator-controller
-          {{- if or .Values.options.e2e.enabled .Values.options.openshift.enabled }}
+          {{- if or .Values.options.e2e.enabled $deployment.extraEnv }}
           env:
           {{- if .Values.options.e2e.enabled }}
             - name: GOCOVERDIR
               value: /e2e-coverage
           {{- end }}
-          {{- if .Values.options.openshift.enabled }}
-            - name: SSL_CERT_DIR
-              value: /var/ca-certs
+          {{- with $deployment.extraEnv }}
+          {{- toYamlPretty . | nindent 12 }}
           {{- end }}
           {{- end }}
           image: "{{ .Values.options.operatorController.deployment.image }}"
@@ -122,18 +120,10 @@ spec:
             - mountPath: /var/ca-certs
               name: ca-certs
               readOnly: true
-            {{- else if .Values.options.openshift.enabled }}
-            - mountPath: /var/certs
-              name: operator-controller-certs
-            - mountPath: /var/ca-certs
-              name: ca-certs
-              readOnly: true
-            - mountPath: /etc/containers
-              name: etc-containers
-              readOnly: true
-            - mountPath: /etc/docker
-              name: etc-docker
-              readOnly: true
+            {{- else }}
+            {{- with $externalTLS.volumeMounts }}
+            {{- toYamlPretty . | nindent 12 }}
+            {{- end }}
             {{- end }}
           {{- with .Values.deployments.containerSpec }}
           {{- toYaml . | nindent 10 }}
@@ -169,39 +159,10 @@ spec:
                 path: olm-ca.crt
             optional: false
             secretName: operator-controller-cert
-        {{- else if .Values.options.openshift.enabled }}
-        - name: operator-controller-certs
-          secret:
-            items:
-              - key: tls.crt
-                path: tls.crt
-              - key: tls.key
-                path: tls.key
-            optional: false
-            secretName: operator-controller-cert
-        - name: ca-certs
-          projected:
-            sources:
-              - configMap:
-                  items:
-                    - key: ca-bundle.crt
-                      path: ca-bundle.crt
-                  name: operator-controller-trusted-ca-bundle
-                  optional: false
-              - configMap:
-                  items:
-                    - key: service-ca.crt
-                      path: service-ca.crt
-                  name: openshift-service-ca.crt
-                  optional: false
-        - hostPath:
-            path: /etc/containers
-            type: Directory
-          name: etc-containers
-        - hostPath:
-            path: /etc/docker
-            type: Directory
-          name: etc-docker
+        {{- else }}
+        {{- with $externalTLS.volumes }}
+        {{- toYamlPretty . | nindent 8 }}
+        {{- end }}
         {{- end }}
       {{- with .Values.deployments.templateSpec }}
       {{- toYamlPretty . | nindent 6 }}
