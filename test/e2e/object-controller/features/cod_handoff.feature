@@ -100,6 +100,12 @@ Feature: ClusterObjectDeployment multi-revision handoff
       spec:
         lifecycleState: Active
       """
+    # The successor adopted the shared object (superseding the predecessor's phase)
+    # and is refused the pre-existing blocking object.
+    And ClusterObjectSet "${NAME}-1" reports phase "resources" with status Superseded
+    And ClusterObjectSet "${NAME}-1" reports phase "resources" object ConfigMap/cod-shared-cm with ownership Superseded
+    And ClusterObjectSet "${NAME}-2" reports phase "resources" with status ObjectCollision
+    And ClusterObjectSet "${NAME}-2" reports phase "resources" object ConfigMap/cod-block-cm with ownership Colliding
     # Unblock: remove the conflicting object so the successor can adopt its objects.
     When resource "configmap/cod-block-cm" is removed
     Then ClusterObjectSet "${NAME}-2" reports Ready as True with Reason AllObjectsReady

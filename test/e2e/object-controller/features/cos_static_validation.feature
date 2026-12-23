@@ -2,14 +2,14 @@
 Feature: ClusterObjectSet static preflight validation
 
   As an OLM user applying a ClusterObjectSet directly, I want the revision to be
-  rejected with an actionable PreconditionsNotMet condition when its objects fail
+  rejected with an actionable InvalidSpecification condition when its objects fail
   the preflight validation checks, so that malformed revisions surface clearly
   instead of being silently accepted.
 
   Background:
     Given object-controller is available
 
-  Scenario: ClusterObjectSet reports PreconditionsNotMet when the same object appears in multiple phases
+  Scenario: ClusterObjectSet reports InvalidSpecification when the same object appears in multiple phases
     Given namespace "${TEST_NAMESPACE}" is available
     When ClusterObjectSet is applied
       """
@@ -46,12 +46,12 @@ Feature: ClusterObjectSet static preflight validation
                 k: v
         revision: 1
       """
-    Then ClusterObjectSet "${COS_NAME}" reports Ready as False with Reason PreconditionsNotMet and Message includes:
+    Then ClusterObjectSet "${COS_NAME}" reports Ready as False with Reason InvalidSpecification and Message:
     """
-      A preflight check rejected the revision: revision "${COS_NAME}" (1): phase "phase-a": /v1, Kind=ConfigMap ${TEST_NAMESPACE}/dup-cm: duplicate object found in phases: phase-a, phase-b
+      A preflight check rejected phase "phase-a": ConfigMap ${TEST_NAMESPACE}/dup-cm: This object is declared in more than one phase: "phase-a", "phase-b". Declare it in only one phase.
     """
 
-  Scenario: ClusterObjectSet reports PreconditionsNotMet when an object manifest carries ownerReferences
+  Scenario: ClusterObjectSet reports InvalidSpecification when an object manifest carries ownerReferences
     Given namespace "${TEST_NAMESPACE}" is available
     When ClusterObjectSet is applied
       """
@@ -83,7 +83,7 @@ Feature: ClusterObjectSet static preflight validation
                 k: v
         revision: 1
       """
-    Then ClusterObjectSet "${COS_NAME}" reports Ready as False with Reason PreconditionsNotMet and Message includes:
+    Then ClusterObjectSet "${COS_NAME}" reports Ready as False with Reason InvalidSpecification and Message:
     """
-      A preflight check rejected the revision: revision "${COS_NAME}" (1): phase "phase-a": /v1, Kind=ConfigMap ${TEST_NAMESPACE}/meta-cm: metadata.ownerReferences: Forbidden: must be empty.
+      A preflight check rejected phase "phase-a": ConfigMap ${TEST_NAMESPACE}/meta-cm: metadata.ownerReferences: Forbidden: must be empty.
     """

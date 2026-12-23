@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -18,22 +17,71 @@ import (
 	"pkg.package-operator.run/boxcutter/machinery"
 	boxcuttertypes "pkg.package-operator.run/boxcutter/machinery/types"
 	"pkg.package-operator.run/boxcutter/validation"
-	"sigs.k8s.io/structured-merge-diff/v6/fieldpath"
-	"sigs.k8s.io/structured-merge-diff/v6/typed"
 
 	ocv1 "github.com/operator-framework/operator-controller/api/v1"
 )
 
-// testMapper resolves the GroupVersionKinds exercised by these tests to their plural
-// resource names, mirroring how the controller's real RESTMapper populates
-// ObjectStatus.resource. Types it does not know fall back to the lowercased kind.
-var testMapper = func() apimeta.RESTMapper {
-	m := apimeta.NewDefaultRESTMapper(nil)
-	m.Add(corev1.SchemeGroupVersion.WithKind("ConfigMap"), apimeta.RESTScopeNamespace)
-	m.Add(schema.GroupVersionKind{Group: "apps", Version: "v1", Kind: "Deployment"}, apimeta.RESTScopeNamespace)
-	m.Add(schema.GroupVersionKind{Group: "apiextensions.k8s.io", Version: "v1", Kind: "CustomResourceDefinition"}, apimeta.RESTScopeRoot)
-	return m
-}()
+func TestPhaseValidationDetails(t *testing.T) {
+	manyErrors := make([]error, 19)
+	manyErrors[0] = fmt.Errorf("%s", strings.Repeat("é", 1025))
+	for i := 1; i < len(manyErrors); i++ {
+		manyErrors[i] = fmt.Errorf("invalid field")
+	}
+	boundedErrors := make([]string, 18)
+	boundedErrors[0] = strings.Repeat("é", 1024)
+	for i := 1; i < len(boundedErrors)-1; i++ {
+		boundedErrors[i] = "invalid field"
+	}
+	boundedErrors[17] = "additional messages were removed for size constraints"
+
+	for _, tc := range []struct {
+		name        string
+		failure     validation.PhaseValidationError
+		wantDetails []ocv1.ObjectStatus
+		wantMessage string
+	}{
+		{
+			name: "invalid identity can only be reported in the phase message",
+			failure: validation.PhaseValidationError{PhaseName: "resources", Objects: []validation.ObjectValidationError{{
+				ObjectRef: boxcuttertypes.ObjectRef{GroupVersionKind: schema.GroupVersionKind{Version: "v1"}},
+				Errors:    []error{fmt.Errorf("kind is required")},
+			}}},
+			wantMessage: "/v1, Kind= /: kind is required",
+		},
+		{
+			name: "reports a duplicate within one phase and preserves other errors",
+			failure: validation.PhaseValidationError{PhaseName: "resources", Objects: []validation.ObjectValidationError{{
+				ObjectRef: boxcuttertypes.ToObjectRef(testConfigMap("cm-a")),
+				Errors: []error{
+					fmt.Errorf("wrapped: %w", validation.PhaseObjectDuplicationError{PhaseNames: []string{"resources"}}),
+					fmt.Errorf("another error"),
+				},
+			}}},
+			wantDetails: []ocv1.ObjectStatus{cmEntry("cm-a", func(entry *ocv1.ObjectStatus) {
+				entry.ValidationErrors = []string{`This object is declared more than once in phase "resources". Declare it only once.`, "another error"}
+			})},
+			wantMessage: "Preflight validation failed for 1 object.",
+		},
+		{
+			name: "messages are bounded per object and phase-wide errors stay visible",
+			failure: validation.PhaseValidationError{PhaseName: "resources", PhaseError: fmt.Errorf("phase error"), Objects: []validation.ObjectValidationError{
+				{ObjectRef: boxcuttertypes.ToObjectRef(testConfigMap("cm-a")), Errors: manyErrors},
+				{ObjectRef: boxcuttertypes.ToObjectRef(testConfigMap("cm-b")), Errors: []error{fmt.Errorf("another error")}},
+			}},
+			wantDetails: []ocv1.ObjectStatus{
+				{Object: ocv1.ObjectReference{APIVersion: "v1", Kind: "ConfigMap", Namespace: "ns", Name: "cm-a"}, ValidationErrors: boundedErrors},
+				{Object: ocv1.ObjectReference{APIVersion: "v1", Kind: "ConfigMap", Namespace: "ns", Name: "cm-b"}, ValidationErrors: []string{"another error"}},
+			},
+			wantMessage: "phase error Preflight validation failed for 2 objects.",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			details, message := phaseValidationDetails(&tc.failure)
+			assert.Equal(t, tc.wantDetails, details)
+			assert.Equal(t, tc.wantMessage, message)
+		})
+	}
+}
 
 func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 	now := metav1.Now()
@@ -47,16 +95,16 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 			name    string
 			objects int
 		}{"p1", 1})
-		cos.Status.ObservedPhases[0].Status = ocv1.PhaseStatusReconciling
+		cos.Status.ObservedPhases[0].Status = ocv1.PhaseStatusStabilizing
 		result := &fakeRevisionResult{
 			validationError: &validation.RevisionValidationError{},
 			phases: []machinery.PhaseResult{
 				&fakePhaseResult{name: "p1", complete: true},
 			},
 		}
-		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
+		UpdateObservedPhasesForReconcile(&cos, result, now)
 		// phases must not be updated when there is a revision-level validation error
-		assert.Equal(t, ocv1.PhaseStatusReconciling, cos.Status.ObservedPhases[0].Status)
+		assert.Equal(t, ocv1.PhaseStatusStabilizing, cos.Status.ObservedPhases[0].Status)
 	})
 
 	t.Run("phase validation error when preceding phases are complete reports InvalidSpecification", func(t *testing.T) {
@@ -64,14 +112,16 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 			name    string
 			objects int
 		}{"p1", 1})
-		ve := &validation.PhaseValidationError{}
+		ve := &validation.PhaseValidationError{PhaseName: "p1", PhaseError: fmt.Errorf("phase configuration invalid")}
 		result := &fakeRevisionResult{
 			phases: []machinery.PhaseResult{
 				&fakePhaseResult{name: "p1", complete: true, validationError: ve},
 			},
 		}
-		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
+		UpdateObservedPhasesForReconcile(&cos, result, now)
 		assert.Equal(t, ocv1.PhaseStatusInvalidSpecification, cos.Status.ObservedPhases[0].Status)
+		assert.Equal(t, "phase configuration invalid", cos.Status.ObservedPhases[0].Message)
+		assert.Empty(t, cos.Status.ObservedPhases[0].ObjectDetails)
 		assert.Equal(t, int64(1), *cos.Status.ObjectCounts.Total)
 	})
 
@@ -101,8 +151,40 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 				&fakePhaseResult{name: "p1", complete: false, validationError: ve},
 			},
 		}
-		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
+		UpdateObservedPhasesForReconcile(&cos, result, now)
 		assert.Equal(t, ocv1.PhaseStatusPreconditionsNotMet, cos.Status.ObservedPhases[0].Status)
+	})
+
+	t.Run("not found dry-run response (missing namespace) reports PreconditionsNotMet not InvalidSpecification", func(t *testing.T) {
+		// A NotFound response means a dependency such as the target namespace does not
+		// exist yet; it can appear without a spec change, so the phase keeps retrying.
+		cos := cosWithPhaseObjects(struct {
+			name    string
+			objects int
+		}{"p1", 1})
+		notFoundErr := apierrors.NewNotFound(schema.GroupResource{Resource: "namespaces"}, "missing")
+		ve := &validation.PhaseValidationError{
+			PhaseName: "p1",
+			Objects: []validation.ObjectValidationError{
+				{
+					ObjectRef: boxcuttertypes.ToObjectRef(obj),
+					Errors:    []error{notFoundErr},
+				},
+			},
+		}
+		result := &fakeRevisionResult{
+			phases: []machinery.PhaseResult{
+				&fakePhaseResult{name: "p1", complete: false, validationError: ve},
+			},
+		}
+		UpdateObservedPhasesForReconcile(&cos, result, now)
+		phase := cos.Status.ObservedPhases[0]
+		assert.Equal(t, ocv1.PhaseStatusPreconditionsNotMet, phase.Status)
+		assert.Equal(t, "Preflight validation failed for 1 object.", phase.Message)
+		assert.Equal(t, []ocv1.ObjectStatus{{
+			Object:           ocv1.ObjectReference{APIVersion: "v1", Kind: "ConfigMap", Name: "my-cm"},
+			ValidationErrors: []string{`namespaces "missing" not found`},
+		}}, phase.ObjectDetails)
 	})
 
 	t.Run("permanent dry-run response (Invalid) reports InvalidSpecification not PreconditionsNotMet", func(t *testing.T) {
@@ -129,7 +211,7 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 				&fakePhaseResult{name: "p1", complete: false, validationError: ve},
 			},
 		}
-		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
+		UpdateObservedPhasesForReconcile(&cos, result, now)
 		assert.Equal(t, ocv1.PhaseStatusInvalidSpecification, cos.Status.ObservedPhases[0].Status)
 	})
 
@@ -144,7 +226,9 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 				objects int
 			}{"p2", 1},
 		)
-		ve := &validation.PhaseValidationError{}
+		ve := &validation.PhaseValidationError{PhaseName: "p2", Objects: []validation.ObjectValidationError{
+			{ObjectRef: boxcuttertypes.ToObjectRef(obj), Errors: []error{fmt.Errorf("missing dependency")}},
+		}}
 		result := &fakeRevisionResult{
 			phases: []machinery.PhaseResult{
 				// p1 is incomplete — this sets precedingPhasesComplete = false
@@ -155,8 +239,9 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 				&fakePhaseResult{name: "p2", complete: false, validationError: ve},
 			},
 		}
-		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
+		UpdateObservedPhasesForReconcile(&cos, result, now)
 		assert.Equal(t, ocv1.PhaseStatusPending, cos.Status.ObservedPhases[1].Status)
+		assert.Empty(t, cos.Status.ObservedPhases[1].ObjectDetails)
 		assert.Equal(t, int64(2), *cos.Status.ObjectCounts.Total)
 	})
 
@@ -184,7 +269,7 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 				}},
 			},
 		}
-		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
+		UpdateObservedPhasesForReconcile(&cos, result, now)
 		require.Len(t, cos.Status.ObservedPhases, 2)
 		assert.Equal(t, ocv1.PhaseStatusSuperseded, cos.Status.ObservedPhases[0].Status)
 		assert.Equal(t, ocv1.PhaseStatusSuperseded, cos.Status.ObservedPhases[1].Status)
@@ -203,7 +288,7 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 				&fakePhaseResult{name: "p1", complete: true, progressed: true},
 			},
 		}
-		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
+		UpdateObservedPhasesForReconcile(&cos, result, now)
 		assert.Equal(t, ocv1.PhaseStatusReady, cos.Status.ObservedPhases[0].Status)
 	})
 
@@ -223,7 +308,7 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 				}},
 			},
 		}
-		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
+		UpdateObservedPhasesForReconcile(&cos, result, now)
 		assert.Equal(t, ocv1.PhaseStatusSuperseded, cos.Status.ObservedPhases[0].Status)
 	})
 
@@ -241,10 +326,10 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 				}},
 			},
 		}
-		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
+		UpdateObservedPhasesForReconcile(&cos, result, now)
 		require.NotNil(t, cos.Status.ObservedPhases)
 		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(1)), Present: ptr.To(int64(0)), Synced: ptr.To(int64(0)), Ready: ptr.To(int64(0))}, cos.Status.ObjectCounts)
-		assert.Equal(t, ocv1.PhaseStatusReconciling, cos.Status.ObservedPhases[0].Status)
+		assert.Equal(t, ocv1.PhaseStatusObjectCollision, cos.Status.ObservedPhases[0].Status)
 	})
 
 	t.Run("complete phase reports Ready with full counts", func(t *testing.T) {
@@ -260,7 +345,7 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 				}},
 			},
 		}
-		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
+		UpdateObservedPhasesForReconcile(&cos, result, now)
 		assert.Equal(t, ocv1.PhaseStatusReady, cos.Status.ObservedPhases[0].Status)
 		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(2)), Present: ptr.To(int64(2)), Synced: ptr.To(int64(2)), Ready: ptr.To(int64(2))}, cos.Status.ObjectCounts)
 	})
@@ -273,12 +358,12 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 		result := &fakeRevisionResult{
 			phases: []machinery.PhaseResult{
 				&fakePhaseResult{name: "p1", complete: false, objects: []machinery.ObjectResult{
-					&fakeObjectResult{obj: obj, complete: true, action: machinery.ActionIdle},
-					&fakeObjectResult{obj: obj, complete: false, action: machinery.ActionIdle},
+					&fakeObjectResult{obj: obj, complete: true, action: machinery.ActionIdle, probes: probePass()},
+					&fakeObjectResult{obj: obj, complete: false, action: machinery.ActionIdle, probes: probeFail("not ready")},
 				}},
 			},
 		}
-		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
+		UpdateObservedPhasesForReconcile(&cos, result, now)
 		assert.Equal(t, ocv1.PhaseStatusStabilizing, cos.Status.ObservedPhases[0].Status)
 		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(2)), Present: ptr.To(int64(2)), Synced: ptr.To(int64(2)), Ready: ptr.To(int64(1))}, cos.Status.ObjectCounts)
 	})
@@ -293,13 +378,13 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 		result := &fakeRevisionResult{
 			phases: []machinery.PhaseResult{
 				&fakePhaseResult{name: "p1", complete: false, objects: []machinery.ObjectResult{
-					&fakeObjectResult{obj: obj, complete: false, action: machinery.ActionCreated},
-					&fakeObjectResult{obj: obj, complete: false, action: machinery.ActionUpdated},
-					&fakeObjectResult{obj: obj, complete: false, action: machinery.ActionRecovered},
+					&fakeObjectResult{obj: obj, complete: false, action: machinery.ActionCreated, probes: probeUnknown()},
+					&fakeObjectResult{obj: obj, complete: false, action: machinery.ActionUpdated, probes: probeUnknown()},
+					&fakeObjectResult{obj: obj, complete: false, action: machinery.ActionRecovered, probes: probeUnknown()},
 				}},
 			},
 		}
-		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
+		UpdateObservedPhasesForReconcile(&cos, result, now)
 		assert.Equal(t, ocv1.PhaseStatusStabilizing, cos.Status.ObservedPhases[0].Status)
 		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(3)), Present: ptr.To(int64(3)), Synced: ptr.To(int64(3)), Ready: ptr.To(int64(0))}, cos.Status.ObjectCounts)
 	})
@@ -320,7 +405,7 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 				}},
 			},
 		}
-		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
+		UpdateObservedPhasesForReconcile(&cos, result, now)
 		// isPaused=true → default case → Pending (read-only while earlier phase is rolling out)
 		assert.Equal(t, ocv1.PhaseStatusPending, cos.Status.ObservedPhases[0].Status)
 		// ActionUpdated+paused: Present; ActionRecovered+paused: Present; ActionCreated+paused: nothing
@@ -351,12 +436,13 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 				}},
 			},
 		}
-		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
+		UpdateObservedPhasesForReconcile(&cos, result, now)
 		require.Len(t, cos.Status.ObservedPhases, 2)
 		assert.Equal(t, ocv1.PhaseStatusPending, cos.Status.ObservedPhases[1].Status)
 		// p1: Total2,Present2,Synced2,Ready2 — p2: Total3,Present2,Synced1,Ready1
 		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(5)), Present: ptr.To(int64(4)), Synced: ptr.To(int64(3)), Ready: ptr.To(int64(3))}, cos.Status.ObjectCounts)
-		assert.Len(t, cos.Status.ObservedPhases[1].ObjectDetails, 2)
+		// Pending work of paused objects is expected and not reported.
+		assert.Empty(t, cos.Status.ObservedPhases[1].ObjectDetails)
 	})
 
 	t.Run("Ready phase has no objectDetails", func(t *testing.T) {
@@ -372,12 +458,12 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 				}},
 			},
 		}
-		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
+		UpdateObservedPhasesForReconcile(&cos, result, now)
 		assert.Equal(t, ocv1.PhaseStatusReady, cos.Status.ObservedPhases[0].Status)
 		assert.Empty(t, cos.Status.ObservedPhases[0].ObjectDetails)
 	})
 
-	t.Run("Superseded phase has no objectDetails", func(t *testing.T) {
+	t.Run("Superseded phase lists its superseded objects", func(t *testing.T) {
 		cos := cosWithPhaseObjects(struct {
 			name    string
 			objects int
@@ -390,9 +476,13 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 				}},
 			},
 		}
-		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
+		UpdateObservedPhasesForReconcile(&cos, result, now)
 		assert.Equal(t, ocv1.PhaseStatusSuperseded, cos.Status.ObservedPhases[0].Status)
-		assert.Empty(t, cos.Status.ObservedPhases[0].ObjectDetails)
+		require.Len(t, cos.Status.ObservedPhases[0].ObjectDetails, 2)
+		for _, entry := range cos.Status.ObservedPhases[0].ObjectDetails {
+			assert.Equal(t, ocv1.ObjectOwnershipSuperseded, entry.Ownership)
+			assert.Empty(t, entry.ProbeResults)
+		}
 	})
 
 	t.Run("Stabilizing phase populates objectDetails", func(t *testing.T) {
@@ -403,53 +493,14 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 		result := &fakeRevisionResult{
 			phases: []machinery.PhaseResult{
 				&fakePhaseResult{name: "p1", complete: false, objects: []machinery.ObjectResult{
-					&fakeObjectResult{obj: obj, complete: true, action: machinery.ActionIdle},
-					&fakeObjectResult{obj: obj, complete: false, action: machinery.ActionIdle},
+					&fakeObjectResult{obj: obj, complete: true, action: machinery.ActionIdle, probes: probePass()},
+					&fakeObjectResult{obj: obj, complete: false, action: machinery.ActionIdle, probes: probeFail("not ready")},
 				}},
 			},
 		}
-		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
+		UpdateObservedPhasesForReconcile(&cos, result, now)
 		assert.Equal(t, ocv1.PhaseStatusStabilizing, cos.Status.ObservedPhases[0].Status)
 		assert.Len(t, cos.Status.ObservedPhases[0].ObjectDetails, 1)
-	})
-
-	t.Run("Reconciling phase populates objectDetails", func(t *testing.T) {
-		// ActionProgressed counts as Present but not Synced, so isSynced=false and isPaused=false → Reconciling.
-		cos := cosWithPhaseObjects(struct {
-			name    string
-			objects int
-		}{"p1", 2})
-		result := &fakeRevisionResult{
-			phases: []machinery.PhaseResult{
-				&fakePhaseResult{name: "p1", complete: false, objects: []machinery.ObjectResult{
-					&fakeObjectResult{obj: obj, complete: false, action: machinery.ActionIdle},
-					&fakeObjectResult{obj: obj, complete: false, action: machinery.ActionProgressed},
-				}},
-			},
-		}
-		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
-		assert.Equal(t, ocv1.PhaseStatusReconciling, cos.Status.ObservedPhases[0].Status)
-		assert.Len(t, cos.Status.ObservedPhases[0].ObjectDetails, 1)
-	})
-
-	t.Run("ActionProgressed objects are excluded from objectDetails", func(t *testing.T) {
-		// ActionProgressed means the object has been claimed by a newer revision;
-		// it is not a failure condition and must not appear in objectDetails.
-		cos := cosWithPhaseObjects(struct {
-			name    string
-			objects int
-		}{"p1", 2})
-		result := &fakeRevisionResult{
-			phases: []machinery.PhaseResult{
-				&fakePhaseResult{name: "p1", complete: false, objects: []machinery.ObjectResult{
-					&fakeObjectResult{obj: obj, complete: false, action: machinery.ActionProgressed},
-					&fakeObjectResult{obj: obj, complete: false, action: machinery.ActionCreated},
-				}},
-			},
-		}
-		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
-		require.Len(t, cos.Status.ObservedPhases[0].ObjectDetails, 1)
-		assert.Equal(t, "my-cm", cos.Status.ObservedPhases[0].ObjectDetails[0].Name)
 	})
 
 	t.Run("aggregate ObjectCounts sums across phases", func(t *testing.T) {
@@ -474,7 +525,7 @@ func TestUpdateObservedPhasesForReconcile(t *testing.T) {
 				}},
 			},
 		}
-		UpdateObservedPhasesForReconcile(testMapper, &cos, result, now)
+		UpdateObservedPhasesForReconcile(&cos, result, now)
 		// p1: Total=2,Present=2,Synced=2,Ready=2 — p2: Total=3,Present=1,Synced=1,Ready=0
 		assert.Equal(t, ocv1.ObjectCounts{Total: ptr.To(int64(5)), Present: ptr.To(int64(3)), Synced: ptr.To(int64(3)), Ready: ptr.To(int64(2))}, cos.Status.ObjectCounts)
 	})
@@ -494,7 +545,7 @@ func TestUpdateObservedPhasesForTeardown(t *testing.T) {
 				&fakePhaseTeardownResult{name: "p1", waiting: []boxcuttertypes.ObjectRef{{}, {}}},
 			},
 		}
-		UpdateObservedPhasesForTeardown(testMapper, &cos, result, now)
+		UpdateObservedPhasesForTeardown(&cos, result, now)
 		require.Len(t, cos.Status.ObservedPhases, 1)
 		phase := cos.Status.ObservedPhases[0]
 		assert.Equal(t, ocv1.PhaseStatusArchiving, phase.Status)
@@ -503,7 +554,7 @@ func TestUpdateObservedPhasesForTeardown(t *testing.T) {
 		assert.Len(t, phase.ObjectDetails, 2)
 	})
 
-	t.Run("objectDetails contain awaiting deletion with correct object identity", func(t *testing.T) {
+	t.Run("objectDetails report awaiting deletion with the object identity", func(t *testing.T) {
 		waitingObj := &unstructured.Unstructured{}
 		waitingObj.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("ConfigMap"))
 		waitingObj.SetName("my-cm")
@@ -520,14 +571,11 @@ func TestUpdateObservedPhasesForTeardown(t *testing.T) {
 				&fakePhaseTeardownResult{name: "p1", waiting: []boxcuttertypes.ObjectRef{ref}},
 			},
 		}
-		UpdateObservedPhasesForTeardown(testMapper, &cos, result, now)
+		UpdateObservedPhasesForTeardown(&cos, result, now)
 		require.Len(t, cos.Status.ObservedPhases[0].ObjectDetails, 1)
 		detail := cos.Status.ObservedPhases[0].ObjectDetails[0]
-		assert.Equal(t, corev1.SchemeGroupVersion.Group, detail.Group)
-		assert.Equal(t, "configmaps", detail.Resource)
-		assert.Equal(t, "default", detail.Namespace)
-		assert.Equal(t, "my-cm", detail.Name)
-		assert.Equal(t, []string{"awaiting deletion"}, detail.Messages)
+		assert.Equal(t, ocv1.ObjectReference{APIVersion: "v1", Kind: "ConfigMap", Namespace: "default", Name: "my-cm"}, detail.Object)
+		assert.Equal(t, ocv1.ObjectDeletionAwaitingDeletion, detail.Deletion)
 	})
 
 	t.Run("gone phase gets Archived status with message", func(t *testing.T) {
@@ -541,7 +589,7 @@ func TestUpdateObservedPhasesForTeardown(t *testing.T) {
 				&fakePhaseTeardownResult{name: "p1"},
 			},
 		}
-		UpdateObservedPhasesForTeardown(testMapper, &cos, result, now)
+		UpdateObservedPhasesForTeardown(&cos, result, now)
 		require.Len(t, cos.Status.ObservedPhases, 1)
 		phase := cos.Status.ObservedPhases[0]
 		assert.Equal(t, ocv1.PhaseStatusArchived, phase.Status)
@@ -574,7 +622,7 @@ func TestUpdateObservedPhasesForTeardown(t *testing.T) {
 				&fakePhaseTeardownResult{name: "p1", waiting: []boxcuttertypes.ObjectRef{{}, {}}},
 			},
 		}
-		UpdateObservedPhasesForTeardown(testMapper, &cos, result, now)
+		UpdateObservedPhasesForTeardown(&cos, result, now)
 		require.Len(t, cos.Status.ObservedPhases, 3)
 
 		phases := cos.Status.ObservedPhases
@@ -582,7 +630,8 @@ func TestUpdateObservedPhasesForTeardown(t *testing.T) {
 		// p1 — pending, waiting for later phases to complete
 		assert.Equal(t, ocv1.PhaseStatusPending, phases[0].Status)
 		assert.Equal(t, "waiting for later phases to complete teardown", phases[0].Message)
-		assert.Len(t, phases[0].ObjectDetails, 2)
+		// Only the active teardown phase lists its objects.
+		assert.Empty(t, phases[0].ObjectDetails)
 
 		// p2 — active teardown
 		assert.Equal(t, ocv1.PhaseStatusArchiving, phases[1].Status)
@@ -610,7 +659,7 @@ func TestUpdateObservedPhasesForTeardown(t *testing.T) {
 			}{"p2", 3},
 		)
 		// Set a recognisable prior status on p1
-		cos.Status.ObservedPhases[0].Status = ocv1.PhaseStatusReconciling
+		cos.Status.ObservedPhases[0].Status = ocv1.PhaseStatusStabilizing
 		// Only p2 has a result; p1 is absent from GetPhases
 		result := &fakeTeardownResult{
 			active: "p2",
@@ -618,10 +667,10 @@ func TestUpdateObservedPhasesForTeardown(t *testing.T) {
 				&fakePhaseTeardownResult{name: "p2", waiting: []boxcuttertypes.ObjectRef{{}}},
 			},
 		}
-		UpdateObservedPhasesForTeardown(testMapper, &cos, result, now)
+		UpdateObservedPhasesForTeardown(&cos, result, now)
 		require.Len(t, cos.Status.ObservedPhases, 2)
 		// p1 not in GetPhases — must not be touched
-		assert.Equal(t, ocv1.PhaseStatusReconciling, cos.Status.ObservedPhases[0].Status)
+		assert.Equal(t, ocv1.PhaseStatusStabilizing, cos.Status.ObservedPhases[0].Status)
 	})
 
 	t.Run("CompletedAt is not stamped on non-Ready teardown phases", func(t *testing.T) {
@@ -635,7 +684,7 @@ func TestUpdateObservedPhasesForTeardown(t *testing.T) {
 				&fakePhaseTeardownResult{name: "p1", waiting: []boxcuttertypes.ObjectRef{{}}},
 			},
 		}
-		UpdateObservedPhasesForTeardown(testMapper, &cos, result, now)
+		UpdateObservedPhasesForTeardown(&cos, result, now)
 		assert.True(t, cos.Status.ObservedPhases[0].CompletedAt.IsZero())
 	})
 
@@ -652,7 +701,7 @@ func TestUpdateObservedPhasesForTeardown(t *testing.T) {
 				&fakePhaseTeardownResult{name: "p1", waiting: []boxcuttertypes.ObjectRef{{}}},
 			},
 		}
-		UpdateObservedPhasesForTeardown(testMapper, &cos, result, now)
+		UpdateObservedPhasesForTeardown(&cos, result, now)
 		require.NotNil(t, cos.Status.ObservedPhases[0].CompletedAt)
 		assert.Equal(t, earlier, cos.Status.ObservedPhases[0].CompletedAt)
 	})
@@ -677,7 +726,7 @@ func TestUpdateObservedPhaseStatus(t *testing.T) {
 			name    string
 			objects int
 		}{"p1", 1})
-		updateObservedPhaseStatus(&cos, ocv1.ObservedPhase{Name: "p1", Status: ocv1.PhaseStatusReconciling}, fixedNow)
+		updateObservedPhaseStatus(&cos, ocv1.ObservedPhase{Name: "p1", Status: ocv1.PhaseStatusStabilizing}, fixedNow)
 		assert.True(t, cos.Status.ObservedPhases[0].CompletedAt.IsZero())
 	})
 
@@ -697,7 +746,7 @@ func TestUpdateObservedPhaseStatus(t *testing.T) {
 			name    string
 			objects int
 		}{"p1", 1})
-		cos.Status.ObservedPhases[0].Status = ocv1.PhaseStatusReconciling
+		cos.Status.ObservedPhases[0].Status = ocv1.PhaseStatusPending
 		cos.Status.ObservedPhases[0].LastTransitionTime = earlier
 		updateObservedPhaseStatus(&cos, ocv1.ObservedPhase{Name: "p1", Status: ocv1.PhaseStatusStabilizing}, fixedNow)
 		assert.Equal(t, fixedNow, cos.Status.ObservedPhases[0].LastTransitionTime)
@@ -708,9 +757,9 @@ func TestUpdateObservedPhaseStatus(t *testing.T) {
 			name    string
 			objects int
 		}{"p1", 1})
-		cos.Status.ObservedPhases[0].Status = ocv1.PhaseStatusReconciling
+		cos.Status.ObservedPhases[0].Status = ocv1.PhaseStatusStabilizing
 		cos.Status.ObservedPhases[0].LastTransitionTime = earlier
-		updateObservedPhaseStatus(&cos, ocv1.ObservedPhase{Name: "p1", Status: ocv1.PhaseStatusReconciling}, fixedNow)
+		updateObservedPhaseStatus(&cos, ocv1.ObservedPhase{Name: "p1", Status: ocv1.PhaseStatusStabilizing}, fixedNow)
 		assert.Equal(t, earlier, cos.Status.ObservedPhases[0].LastTransitionTime)
 	})
 
@@ -720,7 +769,7 @@ func TestUpdateObservedPhaseStatus(t *testing.T) {
 			objects int
 		}{"p1", 1})
 		cos.Status.ObservedPhases[0].Digest = "sha256:abc123"
-		updateObservedPhaseStatus(&cos, ocv1.ObservedPhase{Name: "p1", Status: ocv1.PhaseStatusReconciling}, fixedNow)
+		updateObservedPhaseStatus(&cos, ocv1.ObservedPhase{Name: "p1", Status: ocv1.PhaseStatusStabilizing}, fixedNow)
 		assert.Equal(t, "sha256:abc123", cos.Status.ObservedPhases[0].Digest)
 	})
 
@@ -732,10 +781,10 @@ func TestUpdateObservedPhaseStatus(t *testing.T) {
 				objects int
 			}{"p1", 1}),
 		}
-		updateObservedPhaseStatus(&cos, ocv1.ObservedPhase{Name: "p1", Status: ocv1.PhaseStatusReconciling}, fixedNow)
+		updateObservedPhaseStatus(&cos, ocv1.ObservedPhase{Name: "p1", Status: ocv1.PhaseStatusStabilizing}, fixedNow)
 		require.Len(t, cos.Status.ObservedPhases, 1)
 		assert.Equal(t, "p1", cos.Status.ObservedPhases[0].Name)
-		assert.Equal(t, ocv1.PhaseStatusReconciling, cos.Status.ObservedPhases[0].Status)
+		assert.Equal(t, ocv1.PhaseStatusStabilizing, cos.Status.ObservedPhases[0].Status)
 		assert.Equal(t, fixedNow, cos.Status.ObservedPhases[0].LastTransitionTime)
 	})
 }
@@ -756,247 +805,6 @@ func TestTruncateMessage(t *testing.T) {
 		assert.Len(t, []rune(result), maxMessageLength)
 	})
 }
-
-func TestObjectStatus(t *testing.T) {
-	obj := &unstructured.Unstructured{}
-	obj.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("ConfigMap"))
-	obj.SetName("my-cm")
-	obj.SetNamespace("default")
-
-	t.Run("populates object identity from GVK and object ref", func(t *testing.T) {
-		result := objectStatus(testMapper, &fakeObjectResult{obj: obj, probes: boxcuttertypes.ProbeResultContainer{}})
-		assert.Equal(t, corev1.SchemeGroupVersion.Group, result.Group)
-		assert.Equal(t, "configmaps", result.Resource)
-		assert.Equal(t, "default", result.Namespace)
-		assert.Equal(t, "my-cm", result.Name)
-	})
-
-	t.Run("collision returns ownership collision message", func(t *testing.T) {
-		result := objectStatus(testMapper, &fakeCollisionResult{
-			fakeObjectResult: fakeObjectResult{obj: obj, probes: boxcuttertypes.ProbeResultContainer{}},
-		})
-		assert.Equal(t, []string{"object ownership collision"}, result.Messages)
-	})
-
-	t.Run("failing probe with message", func(t *testing.T) {
-		result := objectStatus(testMapper, &fakeObjectResult{
-			obj: obj,
-			probes: boxcuttertypes.ProbeResultContainer{
-				"readiness": {Status: boxcuttertypes.ProbeStatusFalse, Messages: []string{"not ready"}},
-			},
-		})
-		assert.Equal(t, []string{"readiness: not ready"}, result.Messages)
-	})
-
-	t.Run("failing probe without message shows status", func(t *testing.T) {
-		result := objectStatus(testMapper, &fakeObjectResult{
-			obj: obj,
-			probes: boxcuttertypes.ProbeResultContainer{
-				"readiness": {Status: boxcuttertypes.ProbeStatusFalse},
-			},
-		})
-		assert.Equal(t, []string{"readiness: False"}, result.Messages)
-	})
-
-	t.Run("passing probe is omitted and falls back to not yet complete", func(t *testing.T) {
-		result := objectStatus(testMapper, &fakeObjectResult{
-			obj: obj,
-			probes: boxcuttertypes.ProbeResultContainer{
-				"readiness": {Status: boxcuttertypes.ProbeStatusTrue},
-			},
-		})
-		assert.Equal(t, []string{"not yet complete"}, result.Messages)
-	})
-
-	t.Run("paused non-idle delegates to pausedObjectMessages", func(t *testing.T) {
-		result := objectStatus(testMapper, &fakeObjectResult{
-			obj:    obj,
-			paused: true,
-			action: machinery.ActionCreated,
-			probes: boxcuttertypes.ProbeResultContainer{},
-		})
-		assert.Equal(t, []string{"object does not exist"}, result.Messages)
-	})
-
-	t.Run("no issues returns not yet complete", func(t *testing.T) {
-		result := objectStatus(testMapper, &fakeObjectResult{
-			obj:    obj,
-			action: machinery.ActionIdle,
-			probes: boxcuttertypes.ProbeResultContainer{},
-		})
-		assert.Equal(t, []string{"not yet complete"}, result.Messages)
-	})
-
-	t.Run("more than 18 messages are cut to 17 plus a truncation notice", func(t *testing.T) {
-		probes := boxcuttertypes.ProbeResultContainer{}
-		for i := range 20 {
-			probes[fmt.Sprintf("probe-%02d", i)] = boxcuttertypes.ProbeResult{
-				Status:   boxcuttertypes.ProbeStatusFalse,
-				Messages: []string{"failed"},
-			}
-		}
-		result := objectStatus(testMapper, &fakeObjectResult{obj: obj, probes: probes})
-		require.Len(t, result.Messages, 18)
-		assert.Equal(t, "additional objectDetails messages were removed for size constraints", result.Messages[17])
-	})
-}
-
-func TestPausedObjectMessages(t *testing.T) {
-	obj := &unstructured.Unstructured{}
-	obj.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("ConfigMap"))
-	obj.SetName("my-cm")
-
-	t.Run("ActionCreated returns object does not exist", func(t *testing.T) {
-		msgs := pausedObjectMessages(&fakeObjectResult{obj: obj, paused: true, action: machinery.ActionCreated})
-		assert.Equal(t, []string{"object does not exist"}, msgs)
-	})
-
-	t.Run("ActionCollision without compare result returns ownership collision", func(t *testing.T) {
-		msgs := pausedObjectMessages(&fakeObjectResult{obj: obj, paused: true, action: machinery.ActionCollision})
-		assert.Equal(t, []string{"object ownership collision"}, msgs)
-	})
-
-	t.Run("ActionCollision with compare result includes diff details", func(t *testing.T) {
-		msgs := pausedObjectMessages(&fakeCompareObjectResult{
-			fakeObjectResult: fakeObjectResult{obj: obj, paused: true, action: machinery.ActionCollision},
-			compareResult: machinery.CompareResult{
-				Comparison: &typed.Comparison{
-					Modified: fieldpath.NewSet(fieldpath.MakePathOrDie("metadata", "annotations")),
-				},
-			},
-		})
-		require.Len(t, msgs, 1)
-		assert.Contains(t, msgs[0], "object ownership collision")
-		assert.Contains(t, msgs[0], " - modified: .metadata.annotations")
-	})
-
-	t.Run("ActionRecovered without compare result", func(t *testing.T) {
-		msgs := pausedObjectMessages(&fakeObjectResult{obj: obj, paused: true, action: machinery.ActionRecovered})
-		assert.Equal(t, []string{"object was modified by another actor"}, msgs)
-	})
-
-	t.Run("ActionRecovered with compare result", func(t *testing.T) {
-		msgs := pausedObjectMessages(&fakeCompareObjectResult{
-			fakeObjectResult: fakeObjectResult{obj: obj, paused: true, action: machinery.ActionRecovered},
-			compareResult: machinery.CompareResult{
-				Comparison: &typed.Comparison{
-					Modified: fieldpath.NewSet(fieldpath.MakePathOrDie("data", "key")),
-				},
-			},
-		})
-		require.Len(t, msgs, 1)
-		assert.Contains(t, msgs[0], "object was modified by another actor")
-		assert.Contains(t, msgs[0], " - modified: .data.key")
-	})
-
-	t.Run("default action without compare result", func(t *testing.T) {
-		msgs := pausedObjectMessages(&fakeObjectResult{obj: obj, paused: true, action: machinery.ActionUpdated})
-		assert.Equal(t, []string{"object content has changed"}, msgs)
-	})
-
-	t.Run("default action with compare result", func(t *testing.T) {
-		msgs := pausedObjectMessages(&fakeCompareObjectResult{
-			fakeObjectResult: fakeObjectResult{obj: obj, paused: true, action: machinery.ActionUpdated},
-			compareResult: machinery.CompareResult{
-				Comparison: &typed.Comparison{
-					Added: fieldpath.NewSet(fieldpath.MakePathOrDie("data", "new-key")),
-				},
-			},
-		})
-		require.Len(t, msgs, 1)
-		assert.Contains(t, msgs[0], "object content has changed")
-		assert.Contains(t, msgs[0], " - added: .data.new-key")
-	})
-
-	t.Run("long summary is truncated to maxMessageLength", func(t *testing.T) {
-		modified := fieldpath.NewSet()
-		for i := range 200 {
-			modified.Insert(fieldpath.MakePathOrDie("data", strings.Repeat("k", i+1)))
-		}
-		msgs := pausedObjectMessages(&fakeCompareObjectResult{
-			fakeObjectResult: fakeObjectResult{obj: obj, paused: true, action: machinery.ActionRecovered},
-			compareResult: machinery.CompareResult{
-				Comparison: &typed.Comparison{Modified: modified},
-			},
-		})
-		require.Len(t, msgs, 1)
-		assert.LessOrEqual(t, len([]rune(msgs[0])), maxMessageLength)
-	})
-}
-
-func TestCompareDetails(t *testing.T) {
-	obj := &unstructured.Unstructured{}
-	obj.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("ConfigMap"))
-	obj.SetName("my-cm")
-
-	t.Run("object without compareResulter returns nil", func(t *testing.T) {
-		result := compareDetails(&fakeObjectResult{obj: obj})
-		assert.Nil(t, result)
-	})
-
-	t.Run("nil Comparison returns nil", func(t *testing.T) {
-		result := compareDetails(&fakeCompareObjectResult{
-			fakeObjectResult: fakeObjectResult{obj: obj},
-			compareResult:    machinery.CompareResult{Comparison: nil},
-		})
-		assert.Nil(t, result)
-	})
-
-	t.Run("added fields only", func(t *testing.T) {
-		result := compareDetails(&fakeCompareObjectResult{
-			fakeObjectResult: fakeObjectResult{obj: obj},
-			compareResult: machinery.CompareResult{
-				Comparison: &typed.Comparison{
-					Added: fieldpath.NewSet(fieldpath.MakePathOrDie("data", "foo")),
-				},
-			},
-		})
-		assert.Equal(t, []string{" - added: .data.foo"}, result)
-	})
-
-	t.Run("modified fields only", func(t *testing.T) {
-		result := compareDetails(&fakeCompareObjectResult{
-			fakeObjectResult: fakeObjectResult{obj: obj},
-			compareResult: machinery.CompareResult{
-				Comparison: &typed.Comparison{
-					Modified: fieldpath.NewSet(fieldpath.MakePathOrDie("data", "bar")),
-				},
-			},
-		})
-		assert.Equal(t, []string{" - modified: .data.bar"}, result)
-	})
-
-	t.Run("removed fields only", func(t *testing.T) {
-		result := compareDetails(&fakeCompareObjectResult{
-			fakeObjectResult: fakeObjectResult{obj: obj},
-			compareResult: machinery.CompareResult{
-				Comparison: &typed.Comparison{
-					Removed: fieldpath.NewSet(fieldpath.MakePathOrDie("data", "old")),
-				},
-			},
-		})
-		assert.Equal(t, []string{" - removed: .data.old"}, result)
-	})
-
-	t.Run("all three field types", func(t *testing.T) {
-		result := compareDetails(&fakeCompareObjectResult{
-			fakeObjectResult: fakeObjectResult{obj: obj},
-			compareResult: machinery.CompareResult{
-				Comparison: &typed.Comparison{
-					Added:    fieldpath.NewSet(fieldpath.MakePathOrDie("data", "new")),
-					Modified: fieldpath.NewSet(fieldpath.MakePathOrDie("data", "changed")),
-					Removed:  fieldpath.NewSet(fieldpath.MakePathOrDie("data", "gone")),
-				},
-			},
-		})
-		require.Len(t, result, 3)
-		assert.Equal(t, " - added: .data.new", result[0])
-		assert.Equal(t, " - modified: .data.changed", result[1])
-		assert.Equal(t, " - removed: .data.gone", result[2])
-	})
-}
-
-// Test fakes
 
 type fakeRevisionResult struct {
 	validationError *validation.RevisionValidationError
@@ -1049,16 +857,13 @@ func (f *fakeObjectResult) String() string                                    { 
 
 type fakeCollisionResult struct {
 	fakeObjectResult
+	owner *metav1.OwnerReference
 }
 
 func (f *fakeCollisionResult) Action() machinery.Action { return machinery.ActionCollision }
-
-type fakeCompareObjectResult struct {
-	fakeObjectResult
-	compareResult machinery.CompareResult
+func (f *fakeCollisionResult) ConflictingOwner() (*metav1.OwnerReference, bool) {
+	return f.owner, f.owner != nil
 }
-
-func (f *fakeCompareObjectResult) CompareResult() machinery.CompareResult { return f.compareResult }
 
 type fakeTeardownResult struct {
 	complete bool
