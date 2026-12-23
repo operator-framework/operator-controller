@@ -36,6 +36,17 @@ type ObjectCountsApplyConfiguration struct {
 	// ready is the number of objects in this object set that are synced
 	// and pass their assertions.
 	Ready *int64 `json:"ready,omitempty"`
+	// superseded is the number of objects in this object set that are observed
+	// under the control of another object set in the same group with a higher
+	// revision. These objects also count as present, but not as synced. This
+	// describes observed ownership, not a cumulative count of transfers.
+	// Set to zero during teardown.
+	Superseded *int64 `json:"superseded,omitempty"`
+	// colliding is the number of objects in this object set whose adoption is
+	// refused by the configured collision protection policy. The conflicting
+	// resources exist on the cluster but do not count as present, synced, or
+	// superseded. Set to zero during teardown.
+	Colliding *int64 `json:"colliding,omitempty"`
 }
 
 // ObjectCountsApplyConfiguration constructs a declarative configuration of the ObjectCounts type for use with
@@ -73,5 +84,21 @@ func (b *ObjectCountsApplyConfiguration) WithSynced(value int64) *ObjectCountsAp
 // If called multiple times, the Ready field is set to the value of the last call.
 func (b *ObjectCountsApplyConfiguration) WithReady(value int64) *ObjectCountsApplyConfiguration {
 	b.Ready = &value
+	return b
+}
+
+// WithSuperseded sets the Superseded field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Superseded field is set to the value of the last call.
+func (b *ObjectCountsApplyConfiguration) WithSuperseded(value int64) *ObjectCountsApplyConfiguration {
+	b.Superseded = &value
+	return b
+}
+
+// WithColliding sets the Colliding field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Colliding field is set to the value of the last call.
+func (b *ObjectCountsApplyConfiguration) WithColliding(value int64) *ObjectCountsApplyConfiguration {
+	b.Colliding = &value
 	return b
 }

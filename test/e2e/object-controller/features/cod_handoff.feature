@@ -100,9 +100,14 @@ Feature: ClusterObjectDeployment multi-revision handoff
       spec:
         lifecycleState: Active
       """
+    # The successor has adopted the shared object (superseding the predecessor's
+    # claim to it) and is refused the pre-existing blocking object.
+    And ClusterObjectSet "${NAME}-1" reports aggregate object counts: total=1, present=1, synced=0, ready=0, superseded=1, colliding=0
+    And ClusterObjectSet "${NAME}-2" reports aggregate object counts: total=2, present=1, synced=1, ready=1, superseded=0, colliding=1
     # Unblock: remove the conflicting object so the successor can adopt its objects.
     When resource "configmap/cod-block-cm" is removed
     Then ClusterObjectSet "${NAME}-2" reports Ready as True with Reason AllObjectsReady
+    And ClusterObjectSet "${NAME}-2" reports aggregate object counts: total=2, present=2, synced=2, ready=2, superseded=0, colliding=0
     And ClusterObjectSet "${NAME}-1" is archived
     And resource "configmap/cod-shared-cm" keeps its UID
 

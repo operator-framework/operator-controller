@@ -413,3 +413,69 @@ func TestClusterObjectSetDigestImmutable(t *testing.T) {
 	err := c.Status().Update(t.Context(), cos)
 	require.True(t, errors.IsInvalid(err), "expected update to fail as invalid, but got: %v", err)
 }
+
+func TestClusterObjectSetObjectCountsValidation(t *testing.T) {
+	c := newClient(t)
+
+	for _, tc := range []struct {
+		name        string
+		cosName     string
+		counts      ObjectCounts
+		wantInvalid string
+	}{
+		{
+			name:    "all counts set is valid",
+			cosName: "cos-objectcounts-valid-1",
+			counts:  ObjectCounts{Total: ptr.To(int64(3)), Present: ptr.To(int64(2)), Synced: ptr.To(int64(1)), Ready: ptr.To(int64(1)), Superseded: ptr.To(int64(1)), Colliding: ptr.To(int64(1))},
+		},
+		{
+			name:        "superseded is required",
+			cosName:     "cos-objectcounts-nosuperseded-1",
+			counts:      ObjectCounts{Total: ptr.To(int64(1)), Present: ptr.To(int64(1)), Synced: ptr.To(int64(1)), Ready: ptr.To(int64(1)), Colliding: ptr.To(int64(0))},
+			wantInvalid: "status.objectCounts.superseded: Required value",
+		},
+		{
+			name:        "colliding is required",
+			cosName:     "cos-objectcounts-nocolliding-1",
+			counts:      ObjectCounts{Total: ptr.To(int64(1)), Present: ptr.To(int64(1)), Synced: ptr.To(int64(1)), Ready: ptr.To(int64(1)), Superseded: ptr.To(int64(0))},
+			wantInvalid: "status.objectCounts.colliding: Required value",
+		},
+		{
+			name:        "superseded must be at most 1000",
+			cosName:     "cos-objectcounts-supersededmax-1",
+			counts:      ObjectCounts{Total: ptr.To(int64(1)), Present: ptr.To(int64(1)), Synced: ptr.To(int64(1)), Ready: ptr.To(int64(1)), Superseded: ptr.To(int64(1001)), Colliding: ptr.To(int64(0))},
+			wantInvalid: "status.objectCounts.superseded: Invalid value",
+		},
+		{
+			name:        "colliding must not be negative",
+			cosName:     "cos-objectcounts-collidingmin-1",
+			counts:      ObjectCounts{Total: ptr.To(int64(1)), Present: ptr.To(int64(1)), Synced: ptr.To(int64(1)), Ready: ptr.To(int64(1)), Superseded: ptr.To(int64(0)), Colliding: ptr.To(int64(-1))},
+			wantInvalid: "status.objectCounts.colliding: Invalid value",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cos := &ClusterObjectSet{
+				ObjectMeta: metav1.ObjectMeta{Name: tc.cosName},
+				Spec: ClusterObjectSetSpec{
+					Group:          strings.TrimSuffix(tc.cosName, "-1"),
+					Revision:       1,
+					LifecycleState: ClusterObjectSetLifecycleStateActive,
+					ClusterObjectSetContent: ClusterObjectSetContent{
+						CollisionProtection: CollisionProtectionPrevent,
+						Phases:              []ClusterObjectSetPhase{{Name: "deploy", Objects: []ClusterObjectSetObject{}}},
+					},
+				},
+			}
+			require.NoError(t, c.Create(t.Context(), cos))
+
+			cos.Status.ObjectCounts = tc.counts
+			err := c.Status().Update(t.Context(), cos)
+			if tc.wantInvalid == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.True(t, errors.IsInvalid(err), "expected update to fail as invalid, but got: %v", err)
+			require.ErrorContains(t, err, tc.wantInvalid)
+		})
+	}
+}
