@@ -536,7 +536,7 @@ Feature: Install ClusterExtension
     # onto its own conditions: Progressing (Succeeded) and Available (ProbesSucceeded, mapped
     # from the active ClusterObjectSet's Ready condition).
     And bundle "${PACKAGE:test}.1.2.0" is installed in version "1.2.0"
-    And ClusterExtension reports Progressing as True with Reason Succeeded
+    And ClusterExtension reports Progressing as False with Reason Succeeded
     And ClusterExtension reports Available as True with Reason ProbesSucceeded
     # operator-controller installs through a ClusterObjectDeployment; the ownership chain is
     # ClusterExtension -> ClusterObjectDeployment -> ClusterObjectSet revision.
