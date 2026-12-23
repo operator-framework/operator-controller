@@ -342,3 +342,166 @@ func TestHandleV1Metas_IfModifiedSince(t *testing.T) {
 		})
 	}
 }
+
+// TestHandleV1Metas_Preconditions covers the conditional request headers other
+// than If-Modified-Since. The metas handler does not set an ETag, so no entity
+// tag ever matches and only the wildcard "*" matches an existing catalog.
+func TestHandleV1Metas_Preconditions(t *testing.T) {
+	const catalogContent = `{"schema":"olm.package","name":"foo"}` + "\n"
+	modTime := time.Date(2025, time.January, 2, 3, 4, 5, 0, time.UTC)
+
+	for _, tc := range []struct {
+		name         string
+		method       string
+		header       string
+		value        string
+		expectedCode int
+		expectedBody string
+	}{
+		{
+			name:         "If-Unmodified-Since after the modification time",
+			method:       http.MethodGet,
+			header:       "If-Unmodified-Since",
+			value:        modTime.Add(time.Hour).Format(http.TimeFormat),
+			expectedCode: http.StatusOK,
+			expectedBody: catalogContent,
+		},
+		{
+			name:         "If-Unmodified-Since equal to the modification time",
+			method:       http.MethodGet,
+			header:       "If-Unmodified-Since",
+			value:        modTime.Format(http.TimeFormat),
+			expectedCode: http.StatusOK,
+			expectedBody: catalogContent,
+		},
+		{
+			name:         "If-Unmodified-Since before the modification time",
+			method:       http.MethodGet,
+			header:       "If-Unmodified-Since",
+			value:        modTime.Add(-time.Hour).Format(http.TimeFormat),
+			expectedCode: http.StatusPreconditionFailed,
+			expectedBody: "",
+		},
+		{
+			name:         "invalid If-Unmodified-Since is ignored",
+			method:       http.MethodGet,
+			header:       "If-Unmodified-Since",
+			value:        "not-a-date",
+			expectedCode: http.StatusOK,
+			expectedBody: catalogContent,
+		},
+		{
+			name:         "If-Match wildcard",
+			method:       http.MethodGet,
+			header:       "If-Match",
+			value:        "*",
+			expectedCode: http.StatusOK,
+			expectedBody: catalogContent,
+		},
+		{
+			name:         "If-Match with an entity tag",
+			method:       http.MethodGet,
+			header:       "If-Match",
+			value:        `"abc"`,
+			expectedCode: http.StatusPreconditionFailed,
+			expectedBody: "",
+		},
+		{
+			name:         "If-Match with a list of weak and strong entity tags",
+			method:       http.MethodGet,
+			header:       "If-Match",
+			value:        `W/"abc", "def"`,
+			expectedCode: http.StatusPreconditionFailed,
+			expectedBody: "",
+		},
+		{
+			name:         "If-Match with an invalid entity tag",
+			method:       http.MethodGet,
+			header:       "If-Match",
+			value:        `abc`,
+			expectedCode: http.StatusPreconditionFailed,
+			expectedBody: "",
+		},
+		{
+			name:         "If-None-Match wildcard on GET",
+			method:       http.MethodGet,
+			header:       "If-None-Match",
+			value:        "*",
+			expectedCode: http.StatusNotModified,
+			expectedBody: "",
+		},
+		{
+			name:         "If-None-Match wildcard on HEAD",
+			method:       http.MethodHead,
+			header:       "If-None-Match",
+			value:        "*",
+			expectedCode: http.StatusNotModified,
+			expectedBody: "",
+		},
+		{
+			name:         "If-None-Match with an entity tag",
+			method:       http.MethodGet,
+			header:       "If-None-Match",
+			value:        `"abc"`,
+			expectedCode: http.StatusOK,
+			expectedBody: catalogContent,
+		},
+		{
+			name:         "If-None-Match with a list of entity tags",
+			method:       http.MethodGet,
+			header:       "If-None-Match",
+			value:        `W/"abc" , "def"`,
+			expectedCode: http.StatusOK,
+			expectedBody: catalogContent,
+		},
+		{
+			name:         "If-None-Match wildcard after an entity tag",
+			method:       http.MethodGet,
+			header:       "If-None-Match",
+			value:        `"abc", *`,
+			expectedCode: http.StatusNotModified,
+			expectedBody: "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			catalogFile, err := os.Create(filepath.Join(t.TempDir(), "catalog.jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := catalogFile.WriteString(catalogContent); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := catalogFile.Seek(0, io.SeekStart); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(catalogFile.Name(), modTime, modTime); err != nil {
+				t.Fatal(err)
+			}
+			catalogStat, err := os.Stat(catalogFile.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			ctrl := gomock.NewController(t)
+			rootURL, _ := url.Parse("http://localhost/")
+			store := mockcatalogdserver.NewMockCatalogStore(ctrl)
+			store.EXPECT().GetCatalogData("test-catalog").Return(catalogFile, catalogStat, nil)
+
+			handlers := server.NewCatalogHandlers(store, nil, rootURL, server.MetasHandlerEnabled, server.GraphQLQueriesDisabled)
+			handler := handlers.Handler()
+
+			req := httptest.NewRequest(tc.method, "/test-catalog/api/v1/metas", nil)
+			req.Header.Set(tc.header, tc.value)
+			w := httptest.NewRecorder()
+
+			handler.ServeHTTP(w, req)
+
+			if w.Code != tc.expectedCode {
+				t.Errorf("Expected status %d, got %d", tc.expectedCode, w.Code)
+			}
+			if w.Body.String() != tc.expectedBody {
+				t.Errorf("Expected body %q, got %q", tc.expectedBody, w.Body.String())
+			}
+		})
+	}
+}
