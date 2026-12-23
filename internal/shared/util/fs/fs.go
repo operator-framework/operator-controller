@@ -56,7 +56,43 @@ func DeleteReadOnlyRecursive(root string) error {
 }
 
 func setModeRecursive(path string, fileMode os.FileMode, dirMode os.FileMode) error {
-	return filepath.WalkDir(path, func(path string, d os.DirEntry, err error) error {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+
+	switch typ := fi.Mode().Type(); typ {
+	case os.ModeSymlink:
+		// do not follow symlinks (see the equivalent case in the walk below)
+		return nil
+	case os.ModeDir:
+		// walked below, rooted at the directory itself
+	case 0: // regular file
+		return os.Chmod(path, fileMode)
+	default:
+		return fmt.Errorf("refusing to change ownership of file %q with type %v", path, typ.String())
+	}
+
+	// Set the root's mode by path: resolving "." through the opened root
+	// requires the search bit, which a read-only root lacks.
+	if err := os.Chmod(path, dirMode); err != nil {
+		return err
+	}
+
+	// Anchor the walk to the directory via os.Root: every path resolution
+	// happens inside the opened tree, so entries swapped for symlinks while
+	// we walk fail resolution instead of letting a chmod escape the tree
+	// (the TOCTOU race gosec flags as G122).
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+
+	return fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
 		if os.IsNotExist(err) {
 			return nil
 		}
@@ -75,11 +111,11 @@ func setModeRecursive(path string, fileMode os.FileMode, dirMode os.FileMode) er
 			// 2. if they resolve to other locations outside the root, we don't want to change their permissions
 			return nil
 		case os.ModeDir:
-			return os.Chmod(path, dirMode)
+			return root.Chmod(name, dirMode)
 		case 0: // regular file
-			return os.Chmod(path, fileMode)
+			return root.Chmod(name, fileMode)
 		default:
-			return fmt.Errorf("refusing to change ownership of file %q with type %v", path, typ.String())
+			return fmt.Errorf("refusing to change ownership of file %q with type %v", name, typ.String())
 		}
 	})
 }

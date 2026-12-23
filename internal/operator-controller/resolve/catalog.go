@@ -143,17 +143,17 @@ type resolutionError struct {
 func (rei resolutionError) Error() string {
 	var sb strings.Builder
 	if rei.InstalledBundle != nil {
-		sb.WriteString(fmt.Sprintf("error upgrading from currently installed version %q: ", rei.InstalledBundle.Version))
+		fmt.Fprintf(&sb, "error upgrading from currently installed version %q: ", rei.InstalledBundle.Version)
 	}
 
-	sb.WriteString(fmt.Sprintf("no bundles found for package %q ", rei.PackageName))
+	fmt.Fprintf(&sb, "no bundles found for package %q ", rei.PackageName)
 
 	if rei.Version != "" {
-		sb.WriteString(fmt.Sprintf("matching version %q ", rei.Version))
+		fmt.Fprintf(&sb, "matching version %q ", rei.Version)
 	}
 
 	if len(rei.Channels) > 0 {
-		sb.WriteString(fmt.Sprintf("in channels %v ", rei.Channels))
+		fmt.Fprintf(&sb, "in channels %v ", rei.Channels)
 	}
 
 	return strings.TrimSpace(sb.String())

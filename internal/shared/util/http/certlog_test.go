@@ -86,7 +86,7 @@ func TestLogDockerCertificates(t *testing.T) {
 	} {
 		data, err := os.ReadFile(filepath.Join(goodCertsDir, src))
 		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(filepath.Join(hostDir, dst), data, 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(hostDir, dst), data, 0o600)) //nolint:gosec // G703: test fixture path built from hardcoded test data
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(hostDir, "empty.crt"), nil, 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(certsDir, "not-a-host-dir"), nil, 0o600))

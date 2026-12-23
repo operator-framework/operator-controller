@@ -23,13 +23,13 @@ func TestClusterExtensionTypeRegistration(t *testing.T) {
 	}
 
 	for _, tt := range types {
-		if !slices.Contains(conditionsets.ConditionTypes, tt) {
+		if !slices.Contains(conditionsets.ConditionTypes, tt) { //nolint:govet // inline analyzer reports a compiler inlining limitation, not a code issue
 			t.Errorf("append ClusterExtensionType%[1]s to conditionsets.ConditionTypes in this package's init function", tt)
 		}
 	}
 
 	for _, tt := range conditionsets.ConditionTypes {
-		if !slices.Contains(types, tt) {
+		if !slices.Contains(types, tt) { //nolint:govet // inline analyzer reports a compiler inlining limitation, not a code issue
 			t.Errorf("there must be a ClusterExtensionType%[1]s string literal constant for type %[1]q (i.e. 'const ClusterExtensionType%[1]s = %[1]q')", tt)
 		}
 	}
@@ -42,12 +42,12 @@ func TestClusterExtensionReasonRegistration(t *testing.T) {
 	}
 
 	for _, r := range reasons {
-		if !slices.Contains(conditionsets.ConditionReasons, r) {
+		if !slices.Contains(conditionsets.ConditionReasons, r) { //nolint:govet // inline analyzer reports a compiler inlining limitation, not a code issue
 			t.Errorf("append ClusterExtensionReason%s to conditionsets.ConditionReasons in this package's init function.", r)
 		}
 	}
 	for _, r := range conditionsets.ConditionReasons {
-		if !slices.Contains(reasons, r) {
+		if !slices.Contains(reasons, r) { //nolint:govet // inline analyzer reports a compiler inlining limitation, not a code issue
 			t.Errorf("there must be a ClusterExtensionReason%[1]s string literal constant for reason %[1]q (i.e. 'const ClusterExtensionReason%[1]s = %[1]q')", r)
 		}
 	}
