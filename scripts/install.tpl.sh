@@ -1,4 +1,11 @@
 #!/bin/bash
+
+{
+# The rest of this script is one group in braces. bash reads a group up to its
+# closing brace before it runs any of it. Piped in from curl, a download that
+# stops early is then a syntax error and nothing runs. Read line by line, bash
+# would run the part that arrived and could exit 0 with OLMv1 partly installed.
+
 set -euo pipefail
 IFS=$'\n\t'
 
@@ -142,3 +149,4 @@ if [[ "${install_default_catalogs}" != "false" ]]; then
     kubectl apply -f "${default_catalogs_manifest}"
     kubectl wait --for=condition=Serving "clustercatalog/operatorhubio" --timeout="${catalog_wait_timeout}"
 fi
+}
